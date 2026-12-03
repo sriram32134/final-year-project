@@ -80,7 +80,11 @@ export const pdfService = {
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(200, 210, 225);
-    const datesText = `${cleanText(trip.startDate || '2026-10-10')} to ${cleanText(trip.endDate || '2026-10-14')}`;
+    const fallbackStart = new Date();
+    fallbackStart.setDate(fallbackStart.getDate() + 14);
+    const fallbackEnd = new Date(fallbackStart);
+    fallbackEnd.setDate(fallbackEnd.getDate() + (trip.durationDays || 4) - 1);
+    const datesText = `${cleanText(trip.startDate || fallbackStart.toISOString().split('T')[0])} to ${cleanText(trip.endDate || fallbackEnd.toISOString().split('T')[0])}`;
     const durationText = `${trip.durationDays || trip.days?.length || 4} Days`;
     const travelersText = `${trip.travelers || 2} Travelers`;
     doc.text(`${datesText}   |   ${durationText}   |   ${travelersText}   |   AI Autonomous Confirmation`, margin, 32);
@@ -99,12 +103,12 @@ export const pdfService = {
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'bold');
     doc.setTextColor(5, 150, 105);
-    doc.text('CONFIRMED: Flight & Hotel reservations finalized by AI Agent pipeline.', margin + 4, y + 5.5);
+    doc.text('AITRIP ITINERARY & CORRIDOR BLUEPRINT: Synthesized by Agentic AI pipeline.', margin + 4, y + 5.5);
 
     doc.setFontSize(7.5);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(75, 85, 99);
-    doc.text(`Official Trip Reference: ${cleanText(trip.id || 'TRIP-DEMO')}   |   All booking vouchers synchronized below.`, margin + 4, y + 10.5);
+    doc.text(`Trip Plan Reference: ${cleanText(trip.id || 'AITRIP-PLAN')}   |   Validated route corridors and schedule below.`, margin + 4, y + 10.5);
 
     y += 19;
 
@@ -131,11 +135,13 @@ export const pdfService = {
       const headerLines = doc.splitTextToSize(flightHeader, contentWidth - 55);
       doc.text(headerLines[0] || flightHeader, margin + 4, y + 6);
 
-      // PNR (right-aligned to guarantee zero collision)
+      // PNR / Reference status (right-aligned to guarantee zero collision)
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(6, 182, 212);
-      const pnrStr = `PNR: ${cleanText(flight.pnr || 'DEMO-PNR')}`;
+      const pnrStr = flight.pnr && !flight.pnr.includes('DEMO')
+        ? `PNR: ${cleanText(flight.pnr)}`
+        : (flight.status === 'CONFIRMED' ? 'STATUS: CONFIRMED' : 'STATUS: UNRESERVED');
       doc.text(pnrStr, pageWidth - margin - 4, y + 6, { align: 'right' });
 
       // Clean ASCII route corridor
@@ -186,8 +192,7 @@ export const pdfService = {
       // Hotel Reference (right-aligned)
       doc.setFontSize(8.5);
       doc.setFont('helvetica', 'bold');
-      doc.setTextColor(16, 185, 129);
-      const hotelRefStr = `REF: ${cleanText(hotel.bookingReference || hotel.id || 'HT-CONFIRMED')}`;
+      const hotelRefStr = cleanText(hotel.bookingReference ? `REF: ${hotel.bookingReference}` : 'STATUS: UNRESERVED (SEARCH TO BOOK)');
       doc.text(hotelRefStr, pageWidth - margin - 4, y + 6, { align: 'right' });
 
       // Address

@@ -215,16 +215,16 @@ export default function BookingModal({ flight, searchParams, onClose, onBookingS
                   </div>
                 )}
                 <div className="text-center mb-4">
-                  <div className="d-inline-flex bg-success text-white rounded-circle p-3 mb-3 shadow-sm">
-                    <i className="bi bi-check-lg display-6"></i>
+                  <div className="d-inline-flex bg-warning text-dark rounded-circle p-3 mb-3 shadow-sm">
+                    <i className="bi bi-shield-check display-6"></i>
                   </div>
-                  <h4 className="fw-bold text-success mb-1">Booking Successfully Confirmed!</h4>
-                  <p className="text-muted small">Your demo flight ticket has been reserved into the system.</p>
+                  <h4 className="fw-bold text-warning mb-1">[DEMO] Simulated Flight Booking Completed</h4>
+                  <p className="text-muted small">Academic presentation demo only. No real tickets are purchased, and no airline seat is reserved.</p>
                 </div>
 
                 {/* Booking Reference Display */}
                 <div className="booking-ref-box mb-4">
-                  <div className="text-success extra-small fw-bold text-uppercase mb-1">Demo Booking Reference (PNR)</div>
+                  <div className="text-warning extra-small fw-bold text-uppercase mb-1">Simulated Reference (Demo Only)</div>
                   <div className="booking-ref-code" data-testid="booking-reference">
                     {bookingReference}
                   </div>
@@ -253,13 +253,13 @@ export default function BookingModal({ flight, searchParams, onClose, onBookingS
                       <tr>
                         <th className="bg-light">Status & Terms</th>
                         <td>
-                          <span className="badge bg-success me-2">CONFIRMED</span>
-                          {flight.refundable ? <span className="badge bg-info text-dark">Refundable</span> : <span className="badge bg-secondary">Non-refundable</span>}
+                          <span className="badge bg-warning text-dark me-2">DEMO / SIMULATED</span>
+                          <span className="badge bg-secondary">Simulation Only</span>
                         </td>
                       </tr>
                       <tr>
-                        <th className="bg-light">Total Paid (Demo)</th>
-                        <td className="fw-bold text-primary fs-6">₹{totalAmount.toLocaleString('en-IN')}</td>
+                        <th className="bg-light">Total Amount (Simulated)</th>
+                        <td className="fw-bold text-primary fs-6">₹{totalAmount.toLocaleString('en-IN')} (Demo Estimate)</td>
                       </tr>
                     </tbody>
                   </table>

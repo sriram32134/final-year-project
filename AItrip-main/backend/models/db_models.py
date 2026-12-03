@@ -76,6 +76,7 @@ class Trip(Base):
     runs = relationship("AgentRun", back_populates="trip", cascade="all, delete-orphan")
     revisions = relationship("TripRevision", back_populates="trip", cascade="all, delete-orphan")
     weather_records = relationship("WeatherRecord", back_populates="trip", cascade="all, delete-orphan")
+    bookings = relationship("BookingRecord", back_populates="trip", cascade="all, delete-orphan")
 
 class TripDestination(Base):
     __tablename__ = "trip_destinations"
@@ -221,4 +222,30 @@ class WeatherRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     trip = relationship("Trip", back_populates="weather_records")
+
+
+class BookingRecord(Base):
+    __tablename__ = "booking_records"
+
+    id = Column(String, primary_key=True, index=True)
+    trip_id = Column(String, ForeignKey("trips.id"), nullable=True)
+    service_type = Column(String, nullable=False)  # "flight" or "hotel"
+    offer_id = Column(String, nullable=False)
+    provider = Column(String, nullable=False)  # "duffel", "amadeus", "geoapify_places", "verified_search"
+    supplier_reference = Column(String, nullable=True)
+    status = Column(String, default="CONFIRMED")  # "CONFIRMED", "UNRESERVED", "PENDING_APPROVAL", "CANCELLED"
+    customer_name = Column(String, nullable=False)
+    customer_email = Column(String, nullable=False)
+    customer_phone = Column(String, nullable=True)
+    item_title = Column(String, nullable=False)
+    departure_or_checkin = Column(String, nullable=True)
+    arrival_or_checkout = Column(String, nullable=True)
+    passengers_or_guests = Column(Integer, default=1)
+    total_price_inr = Column(Float, nullable=False)
+    currency = Column(String, default="INR")
+    payment_method = Column(String, default="online_verified")
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    trip = relationship("Trip", back_populates="bookings")
 

@@ -20,6 +20,7 @@ import {
 import { submitTripPlan } from '../services/locationResolverService.js';
 import { tripService } from '../services/index.js';
 import { resolveExactPlaceImage } from '../components/globe/destinationImages.js';
+import { computeDayDate, getDefaultTravelDates } from '../utils/dateUtils.js';
 
 export function GenerationPage() {
   const navigate = useNavigate();
@@ -51,25 +52,18 @@ export function GenerationPage() {
     { id: 'hotel', name: 'Hotel & Stay Agent', role: 'Finds accommodation & handles hotel booking for the trip', icon: Hotel },
   ];
 
-  // Automatic redirect countdown when complete: Redirects to flight booking demo page
+  // Automatic navigation to Flights & Transit tab when generation is complete
   useEffect(() => {
     if (!isComplete || !generatedTripId) return;
     if (countdown <= 0) {
-      const flightPortal = liveMetrics?.transportRecommendation?.portalUrl || 
-        `http://localhost:5174/?origin=${encodeURIComponent(tripConfig.origin || 'Hyderabad')}&destination=${encodeURIComponent(typeof tripConfig.destination === 'object' ? tripConfig.destination.name : tripConfig.destination)}&departureDate=${encodeURIComponent(tripConfig.startDate || '2026-10-10')}&travelers=${tripConfig.travelers || 2}&tripId=${encodeURIComponent(generatedTripId)}&returnUrl=${encodeURIComponent(`http://localhost:5173/trip/${generatedTripId}`)}`;
-      
-      let targetUrl = flightPortal.includes('autoOpen') ? flightPortal : `${flightPortal}${flightPortal.includes('?') ? '&' : '?'}autoOpen=true`;
-      if (!targetUrl.includes('autoBook')) {
-        targetUrl = `${targetUrl}&autoBook=true`;
-      }
-      window.location.href = targetUrl;
+      navigate(`/trip/${generatedTripId}?tab=transport`);
       return;
     }
     const timer = setTimeout(() => {
       setCountdown((prev) => prev - 1);
     }, 1000);
     return () => clearTimeout(timer);
-  }, [isComplete, generatedTripId, countdown, liveMetrics, tripConfig]);
+  }, [isComplete, generatedTripId, countdown, navigate]);
 
   const hasExecutedRef = useRef(false);
 
@@ -136,8 +130,8 @@ export function GenerationPage() {
         travelStyle: tripConfig.travelStyle || 'Bespoke Cultural & Scenic Discovery',
         pace: tripConfig.pace || 'Moderate (Balanced Exploration)',
         preferences: ['nature', 'scenic', 'heritage', 'relaxed', 'culinary'],
-        startDate: tripConfig.startDate || '2026-10-10',
-        endDate: tripConfig.endDate || '2026-10-14',
+        startDate: tripConfig.startDate || getDefaultTravelDates().startDate,
+        endDate: tripConfig.endDate || getDefaultTravelDates().endDate,
         userPrompt: tripConfig.userPrompt,
       };
 
@@ -161,7 +155,7 @@ export function GenerationPage() {
         // Format day-by-day itinerary structure
         const formattedDays = (response.itinerary || []).map((day, idx) => ({
           day: day.day || idx + 1,
-          date: `2026-10-${15 + idx}`,
+          date: day.date || computeDayDate(tripConfig.startDate || getDefaultTravelDates().startDate, idx),
           title: day.title || `Day ${idx + 1}: Discovering ${destName}`,
           theme: day.theme || 'Signature exploration and regional gastronomy.',
           activities: (day.activities || []).map((act, actIdx) => ({
@@ -213,8 +207,8 @@ export function GenerationPage() {
             mode: response.transportRecommendation?.primaryMode || 'Flight / Scenic Rail Corridor',
             transitTime: response.transportRecommendation?.transitTime || '1h 15m direct flight',
             flight: {
-              airline: response.transportRecommendation?.provider || 'Flight Demo Website (Playwright Automation)',
-              flightNumber: response.transportRecommendation?.flightNumber || 'AI-154',
+              airline: response.transportRecommendation?.airline || response.transportRecommendation?.primaryMode || 'Scheduled Commercial Airline',
+              flightNumber: response.transportRecommendation?.flightNumber || '6E-210',
               origin: response.transportRecommendation?.origin || planRequest.origin.name,
               destination: response.transportRecommendation?.destination || destName,
               departureAirport: response.transportRecommendation?.departureAirport || `${planRequest.origin.name} Gateway (${response.transportRecommendation?.departureAirportCode || (planRequest.origin.name || 'HYD').slice(0, 3).toUpperCase()})`,
@@ -222,16 +216,19 @@ export function GenerationPage() {
               departureAirportCode: response.transportRecommendation?.departureAirportCode,
               arrivalAirportCode: response.transportRecommendation?.arrivalAirportCode,
               departureTime: response.transportRecommendation?.departureTime || '06:30',
-              arrivalTime: response.transportRecommendation?.arrivalTime || '08:15',
-              duration: response.transportRecommendation?.duration || response.transportRecommendation?.transitTime || '1h 45m',
-              aircraft: response.transportRecommendation?.aircraft || 'Boeing 787-9 Dreamliner',
+              arrivalTime: response.transportRecommendation?.arrivalTime || '08:45',
+              duration: response.transportRecommendation?.duration || response.transportRecommendation?.transitTime || '2h 15m',
+              aircraft: response.transportRecommendation?.aircraft || 'Airbus A320neo',
               stops: response.transportRecommendation?.stops ?? 0,
-              status: response.transportRecommendation?.bookingStatus || 'Confirmed (Automated)',
-              pnr: response.transportRecommendation?.bookingReference || response.transportRecommendation?.pnr || 'DEMO-1001',
-              seat: '12A (Demo)',
+              status: response.transportRecommendation?.bookingStatus || 'UNRESERVED (Search Required)',
+              pricePerPerson: response.transportRecommendation?.estimatedCostPerPerson || 4500,
+              pnr: null,
+              seat: null,
               terminal: 'T1',
               gate: 'G-12',
-              portalUrl: response.transportRecommendation?.portalUrl || `http://localhost:5174/?origin=${encodeURIComponent(planRequest.origin.name)}&destination=${encodeURIComponent(destName)}&departureDate=${encodeURIComponent(planRequest.startDate || '2026-10-10')}&travelers=${planRequest.travelers}&tripId=${encodeURIComponent(response.tripId || '')}&returnUrl=${encodeURIComponent(typeof window !== 'undefined' ? `${window.location.origin}/trip/${response.tripId}` : 'http://localhost:5173')}`,
+              portalUrl: response.transportRecommendation?.portalUrl,
+              bookingRedirects: response.transportRecommendation?.bookingRedirects || [],
+              flightOffers: response.flightOffers || [],
             },
             rental: {
               vehicle: 'Dedicated All-Terrain SUV Rental',
@@ -250,7 +247,11 @@ export function GenerationPage() {
               amenities: ['Central Historic Location', 'Panoramic Balcony', 'High-Speed Wi-Fi', 'Breakfast Included'],
               image: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80',
             }),
-            portalUrl: response.hotelRecommendation?.portalUrl || `http://localhost:5175/?destination=${encodeURIComponent(destName)}&checkinDate=${encodeURIComponent(planRequest.startDate || '2026-10-10')}&checkoutDate=${encodeURIComponent(planRequest.endDate || '2026-10-14')}&guests=${planRequest.travelers}&tripId=${encodeURIComponent(response.tripId || '')}&returnUrl=${encodeURIComponent(typeof window !== 'undefined' ? `${window.location.origin}/trip/${response.tripId}` : 'http://localhost:5173')}`,
+            portalUrl: response.hotelRecommendation?.portalUrl,
+            bookingRedirects: response.hotelRecommendation?.bookingRedirects || [],
+            hotelOffers: response.hotelOffers || [],
+            status: response.hotelRecommendation?.bookingStatus || 'UNRESERVED (Search Required)',
+            bookingReference: null,
           },
           packingList: response.packingChecklist || [
             { id: 'p-1', item: 'Breathable walking layers', category: 'Clothing', checked: true },
@@ -320,29 +321,16 @@ export function GenerationPage() {
                     Multi-Agent Synthesis Complete!
                   </div>
                   <div className="text-xs text-cyan-300 font-mono">
-                    Redirecting to Flight Booking Demo in {countdown}s...
+                    Opening Flights & Transit with verified flight & hotel offers in {countdown}s...
                   </div>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <button
-                  onClick={() => {
-                    const flightPortal = liveMetrics?.transportRecommendation?.portalUrl || 
-                      `http://localhost:5174/?origin=${encodeURIComponent(tripConfig.origin || 'Hyderabad')}&destination=${encodeURIComponent(typeof tripConfig.destination === 'object' ? tripConfig.destination.name : tripConfig.destination)}&departureDate=${encodeURIComponent(tripConfig.startDate || '2026-10-10')}&travelers=${tripConfig.travelers || 2}&tripId=${encodeURIComponent(generatedTripId)}&returnUrl=${encodeURIComponent(`http://localhost:5173/trip/${generatedTripId}`)}`;
-                    let targetUrl = flightPortal.includes('autoOpen') ? flightPortal : `${flightPortal}&autoOpen=true`;
-                    if (!targetUrl.includes('autoBook')) targetUrl = `${targetUrl}&autoBook=true`;
-                    window.location.href = targetUrl;
-                  }}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black text-xs font-black uppercase tracking-wider transition-all shadow-glow-cyan flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => navigate(`/trip/${generatedTripId}?tab=transport`)}
+                  className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black text-xs font-black uppercase tracking-wider transition-all shadow-glow-cyan flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Plane className="w-3.5 h-3.5" />
-                  <span>BOOK FLIGHT NOW ➔</span>
-                </button>
-                <button
-                  onClick={() => navigate(`/trip/${generatedTripId}`)}
-                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 border border-white/20 text-slate-300 text-xs font-mono transition-all cursor-pointer"
-                >
-                  Skip to Trip
+                  <span>REVIEW FLIGHTS & OFFERS ➔</span>
                 </button>
               </div>
             </div>

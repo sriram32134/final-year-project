@@ -50,6 +50,26 @@ export const IMAGE_MANIFEST = {
         fallback: 'https://images.unsplash.com/photo-1587474260584-136574528ed5?auto=format&fit=crop&w=1200&q=80',
         objectPosition: 'center 40%',
       },
+      bengaluru: {
+        hero: 'https://images.unsplash.com/photo-1596176530529-78163a4f7af2?auto=format&fit=crop&w=1200&q=80', // Vidhana Soudha & Gardens
+        fallback: 'https://images.unsplash.com/photo-1580655653885-65763b2597d0?auto=format&fit=crop&w=1200&q=80',
+        objectPosition: 'center 45%',
+      },
+      araku_valley: {
+        hero: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80', // Lush coffee plantation valleys
+        fallback: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80',
+        objectPosition: 'center 40%',
+      },
+      araku: {
+        hero: 'https://images.unsplash.com/photo-1544735716-392fe2489ffa?auto=format&fit=crop&w=1200&q=80',
+        fallback: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80',
+        objectPosition: 'center 40%',
+      },
+      ooty: {
+        hero: 'https://images.unsplash.com/photo-1589182373726-e4f658ab50f0?auto=format&fit=crop&w=1200&q=80', // Nilgiri rolling tea terraces
+        fallback: 'https://images.unsplash.com/photo-1506744038136-46273834b3fb?auto=format&fit=crop&w=1200&q=80',
+        objectPosition: 'center 40%',
+      },
     },
     attractions: {
       gateway_of_india: 'https://images.unsplash.com/photo-1570168007204-dfb528c6958f?auto=format&fit=crop&w=1200&q=80',

@@ -3,7 +3,7 @@ import re
 import logging
 import httpx
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional
 
 from backend.services.browser_service import BrowserService
@@ -111,11 +111,13 @@ class HotelBookingAgent:
                         await page.fill('[data-testid="destination-input"]', req.destination)
 
                 # STEP 3: Check-in Date
-                cin = req.checkin_date or "2026-10-10"
+                cin_fallback = (datetime.now(timezone.utc) + timedelta(days=14)).strftime("%Y-%m-%d")
+                cout_fallback = (datetime.now(timezone.utc) + timedelta(days=18)).strftime("%Y-%m-%d")
+                cin = req.checkin_date or cin_fallback
                 await page.fill('[data-testid="checkin-date"]', cin)
 
                 # STEP 4: Check-out Date
-                cout = req.checkout_date or "2026-10-14"
+                cout = req.checkout_date or cout_fallback
                 await page.fill('[data-testid="checkout-date"]', cout)
 
                 # STEP 5: Guests Input

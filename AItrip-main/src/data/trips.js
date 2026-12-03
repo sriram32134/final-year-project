@@ -1,3 +1,11 @@
+import { getDefaultTravelDates, addDays } from '../utils/dateUtils.js';
+
+const defaultDates = getDefaultTravelDates();
+const d0 = defaultDates.startDate;
+const d1 = addDays(d0, 1);
+const d2 = addDays(d0, 2);
+const d3 = addDays(d0, 3);
+
 export const INITIAL_TRIPS = [
   {
     id: 'trip-goa-4d',
@@ -5,8 +13,8 @@ export const INITIAL_TRIPS = [
     destinationId: 'goa',
     destinationName: 'Goa, India',
     coverImage: 'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=1600&q=80',
-    startDate: '2026-10-15',
-    endDate: '2026-10-18',
+    startDate: d0,
+    endDate: d3,
     durationDays: 4,
     travelers: 2,
     tripStyle: 'Coastal & Heritage Road Trip',
@@ -38,7 +46,7 @@ export const INITIAL_TRIPS = [
         destination: 'GOI (Goa Dabolim Airport)',
         departureTime: '14:30',
         arrivalTime: '15:45',
-        date: '2026-10-15',
+        date: d0,
         status: 'On Time',
         terminal: 'T2',
         gate: '41B',
@@ -61,8 +69,8 @@ export const INITIAL_TRIPS = [
       name: 'Casa Severina Heritage Boutique Retreat',
       stars: 4.8,
       address: 'Snip Vado, Calangute, North Goa 403516',
-      checkIn: '2026-10-15 14:00',
-      checkOut: '2026-10-18 11:00',
+      checkIn: `${d0} 14:00`,
+      checkOut: `${d3} 11:00`,
       roomType: 'Veranda Deluxe Heritage Suite',
       amenities: ['Poolside Cabanas', 'Ayurvedic Spa', 'Complimentary Breakfast', 'High-Speed Wi-Fi', 'Beach Shuttle'],
       image: 'https://images.unsplash.com/photo-1582719478250-c89cae4dc85b?auto=format&fit=crop&w=1000&q=80',
@@ -73,7 +81,7 @@ export const INITIAL_TRIPS = [
     days: [
       {
         dayNumber: 1,
-        date: '2026-10-15',
+        date: d0,
         title: 'Arrival, Ocean Salt & Sunset at Fort Aguada',
         theme: 'Coastal Arrival & Sunset Horizon',
         activities: [
@@ -137,7 +145,7 @@ export const INITIAL_TRIPS = [
       },
       {
         dayNumber: 2,
-        date: '2026-10-16',
+        date: d1,
         title: 'Bohemian Anjuna, Vagator Cliffs & Sunset Trance',
         theme: 'North Goa Bohemian Vibes & Coastal Cliffs',
         activities: [
@@ -201,7 +209,7 @@ export const INITIAL_TRIPS = [
       },
       {
         dayNumber: 3,
-        date: '2026-10-17',
+        date: d2,
         title: 'Heritage Fontainhas, Spice Aromas & River Cruise',
         theme: 'Colonial Latin Quarter & Mandovi River Sunset',
         activities: [
@@ -265,7 +273,7 @@ export const INITIAL_TRIPS = [
       },
       {
         dayNumber: 4,
-        date: '2026-10-18',
+        date: d3,
         title: 'Morning Yoga, Souvenir Hunt & Fond Farewell',
         theme: 'Morning Serenity & Departure',
         activities: [

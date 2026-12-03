@@ -15,7 +15,7 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 from backend.database import init_db
-from backend.routers import locations, places, trips, preferences, images
+from backend.routers import locations, places, trips, preferences, images, booking
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -54,6 +54,7 @@ app.include_router(places.router)
 app.include_router(trips.router)
 app.include_router(preferences.router)
 app.include_router(images.router)
+app.include_router(booking.router)
 
 @app.get("/")
 async def root():

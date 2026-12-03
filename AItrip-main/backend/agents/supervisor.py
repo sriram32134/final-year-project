@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List
 from langgraph.graph import StateGraph, START, END
 
@@ -70,20 +71,29 @@ replan_workflow.add_edge("replan", END)
 
 replan_graph = replan_workflow.compile()
 
+def get_default_travel_dates(days_ahead: int = 14, duration_days: int = 4):
+    now = datetime.now(timezone.utc)
+    dep = (now + timedelta(days=days_ahead)).strftime("%Y-%m-%d")
+    ret = (now + timedelta(days=days_ahead + max(1, duration_days) - 1)).strftime("%Y-%m-%d")
+    return dep, ret
+
 class SupervisorAgent:
     @staticmethod
     async def orchestrate_plan(req: TripPlanRequest) -> TripPlanResponse:
         trip_id = f"trip-{uuid.uuid4().hex[:8]}"
+        def_start, def_end = get_default_travel_dates(14, req.durationDays or 4)
+        start_date = req.startDate or def_start
+        end_date = req.endDate or def_end
 
         initial_state: TripPlanningState = {
             "trip_id": trip_id,
             "tripId": trip_id,
             "origin": req.origin.dict(),
             "destination": req.destination.dict(),
-            "startDate": req.startDate or "2026-10-10",
-            "endDate": req.endDate or "2026-10-14",
-            "departureDate": req.startDate or "2026-10-10",
-            "date": req.startDate or "2026-10-10",
+            "startDate": start_date,
+            "endDate": end_date,
+            "departureDate": start_date,
+            "date": start_date,
             "duration_days": req.durationDays,
             "travelers": req.travelers,
             "budget": req.budget,
@@ -130,6 +140,7 @@ class SupervisorAgent:
             itinerary_days.append(
                 DayItinerary(
                     day=d["day"],
+                    date=d.get("date"),
                     title=d["title"],
                     theme=d.get("theme"),
                     morning=d.get("morning"),
@@ -184,7 +195,9 @@ class SupervisorAgent:
             estimatedBudget=final_state.get("budget_analysis", {}),
             weatherOverview=final_state.get("weather_data", {}),
             transportRecommendation=trans_rec,
+            flightOffers=final_state.get("flight_offers", []),
             hotelRecommendation=hotel_rec,
+            hotelOffers=final_state.get("hotel_offers", []),
             safetyAdvisories=final_state.get("safety_information", {}),
             packingChecklist=final_state.get("packing_list", []),
             itinerary=itinerary_days,
