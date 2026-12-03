@@ -42,18 +42,16 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const bookingSuccess = searchParams.get('booking');
-  const pnrParam = searchParams.get('pnr');
-  const flightParam = searchParams.get('flight');
-  const hotelRefParam = searchParams.get('hotelRef');
-  const hotelNameParam = searchParams.get('hotelName');
   const [bookingNoticeDismissed, setBookingNoticeDismissed] = useState(false);
   const [pdfDownloadNotice, setPdfDownloadNotice] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [bookingModalType, setBookingModalType] = useState('flight');
+  const [hasPersistedOrder, setHasPersistedOrder] = useState(false);
 
   const [trip, setTrip] = useState(null);
 
   const handleBookingConfirmed = (bookingData) => {
+    setHasPersistedOrder(true);
     setTrip((prev) => {
       if (!prev) return prev;
       if (bookingData.serviceType === 'flight') {
@@ -130,7 +128,8 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
       if (res.ok) {
         const data = await res.json();
         if (data.itinerary) {
-          setTrip((prev) => ({ ...prev, days: data.itinerary }));
+          setTrip((prev) => ({ ...prev, days: data.itinerary, itinerary: data.itinerary }));
+          await tripService.updateTrip(trip.id, { days: data.itinerary, itinerary: data.itinerary });
         }
         setModifyFeedback(data.message || 'Targeted itinerary update applied.');
         setChatInstruction('');
@@ -162,62 +161,61 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
 
   useEffect(() => {
     if (!id) return;
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
     tripService.getTripById(id).then((data) => {
-      let finalTrip = data;
-      if (finalTrip) {
-        if (bookingSuccess === 'full_success' || (pnrParam && hotelRefParam)) {
-          finalTrip = {
-            ...finalTrip,
-            transport: {
-              ...finalTrip.transport,
-              flight: {
-                ...finalTrip.transport?.flight,
-                pnr: pnrParam || finalTrip.transport?.flight?.pnr || 'DEMO-QP1591',
-                status: 'Confirmed (AI Agent)',
-                flightNumber: flightParam || finalTrip.transport?.flight?.flightNumber || 'DEMO-AIR',
-              },
-            },
-            hotel: {
-              ...finalTrip.hotel,
-              bookingReference: hotelRefParam || finalTrip.hotel?.bookingReference || 'HT-DEMO-CONFIRMED',
-              bookingStatus: 'Confirmed (AI Agent)',
-              name: hotelNameParam || finalTrip.hotel?.name,
-            },
-          };
-        } else if (bookingSuccess === 'flight_success' && pnrParam) {
-          finalTrip = {
-            ...finalTrip,
-            transport: {
-              ...finalTrip.transport,
-              flight: {
-                ...finalTrip.transport?.flight,
-                pnr: pnrParam,
-                status: 'Confirmed (Demo)',
-                flightNumber: flightParam || finalTrip.transport?.flight?.flightNumber || 'DEMO-AIR',
-              },
-            },
-          };
-        } else if (bookingSuccess === 'hotel_success' && hotelRefParam) {
-          finalTrip = {
-            ...finalTrip,
-            hotel: {
-              ...finalTrip.hotel,
-              bookingReference: hotelRefParam,
-              bookingStatus: 'Confirmed (Demo)',
-              name: hotelNameParam || finalTrip.hotel?.name,
-            },
-          };
-        }
+      setTrip(data);
+      if (data?.packingList) {
+        setPackingList(data.packingList);
       }
-      setTrip(finalTrip);
-      if (finalTrip?.packingList) {
-        setPackingList(finalTrip.packingList);
+      if (data?.days?.[0]?.activities?.[0]) {
+        setSelectedActivity(data.days[0].activities[0]);
       }
-      if (finalTrip?.days?.[0]?.activities?.[0]) {
-        setSelectedActivity(finalTrip.days[0].activities[0]);
-      }
+      if (!data) return;
+
+      fetch(`${backendUrl}/api/booking/orders?trip_id=${encodeURIComponent(id)}`)
+        .then((ordRes) => (ordRes.ok ? ordRes.json() : []))
+        .then((ordRows) => {
+          const activeOrders = Array.isArray(ordRows) ? ordRows.filter((o) => o.status !== 'CANCELLED') : [];
+          if (activeOrders.length === 0) return;
+          setHasPersistedOrder(true);
+          const fl = activeOrders.find((o) => o.service_type === 'flight');
+          const ht = activeOrders.find((o) => o.service_type === 'hotel');
+          setTrip((prev) => {
+            if (!prev) return prev;
+            let next = { ...prev };
+            if (fl) {
+              next = {
+                ...next,
+                transport: {
+                  ...next.transport,
+                  flight: {
+                    ...next.transport?.flight,
+                    bookingReference: fl.supplier_reference || null,
+                    bookingMode: fl.booking_mode || 'external_checkout',
+                    status: fl.status,
+                  },
+                },
+              };
+            }
+            if (ht) {
+              next = {
+                ...next,
+                hotel: {
+                  ...next.hotel,
+                  bookingReference: ht.supplier_reference || null,
+                  bookingMode: ht.booking_mode || 'external_checkout',
+                  bookingStatus: ht.status,
+                },
+              };
+            }
+            return next;
+          });
+        })
+        .catch((err) => {
+          console.warn('Could not load persisted booking orders:', err);
+        });
     });
-  }, [id, bookingSuccess, pnrParam, flightParam, hotelRefParam, hotelNameParam]);
+  }, [id]);
 
   if (!trip) {
     return (
@@ -286,8 +284,6 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
     { id: 'emergency', label: 'SAFETY & EMERGENCY', icon: ShieldAlert },
     { id: 'agents', label: 'AGENTS & OPS', icon: Cpu },
   ];
-
-  const hasConfirmedBookings = bookingSuccess === 'full_success' || Boolean(trip?.transport?.flight?.pnr && trip?.hotel?.bookingReference) || Boolean(pnrParam && hotelRefParam);
 
   return (
     <div className="min-h-screen bg-space-950 font-sans pb-20">
@@ -372,7 +368,7 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
       </div>
 
       {/* Reservation / External Checkout Status Banner */}
-      {!bookingNoticeDismissed &&
+      {!bookingNoticeDismissed && hasPersistedOrder &&
         (['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip?.transport?.flight?.status) ||
           ['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip?.hotel?.bookingStatus)) && (
         <div className="bg-gradient-to-r from-cyan-950/95 via-space-900 to-emerald-950/95 border-b border-cyan-400/50 py-4 px-4 sm:px-8 shadow-2xl animate-fade-in">
