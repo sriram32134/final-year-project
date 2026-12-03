@@ -3,15 +3,24 @@
 > **An API-First, Autonomous Multi-Agent Travel Operating System.**  
 > Dynamic destination resolution for anywhere on Earth with LangGraph multi-agent orchestration, real-world aviation physics, transparent data provenance, secure external booking redirects, and academic reservation simulation.
 
-[![React 18](https://img.shields.io/badge/Frontend-React%2018%20%7C%20Vite-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![React 19](https://img.shields.io/badge/Frontend-React%2019%20%7C%20Vite-61DAFB?logo=react&logoColor=black)](https://react.dev/)
 [![FastAPI](https://img.shields.io/badge/Backend-FastAPI%20%7C%20Python%203.10+-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/AI%20Orchestration-LangGraph%20%7C%20LangChain-FF9900)](https://langchain-ai.github.io/langgraph/)
-[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%20%7C%20SQLAlchemy-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
+[![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%20%7C%20SQLite%20Fallback-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Three.js](https://img.shields.io/badge/3D%20Globe-Three.js%20WebGL-black?logo=three.js)](https://threejs.org/)
 [![jsPDF](https://img.shields.io/badge/Document%20Engine-jsPDF%20Vector-E34F26)](https://github.com/parallax/jsPDF)
-[![Test Suite](https://img.shields.io/badge/Tests-11%2F11%20Passing-brightgreen)]()
+[![Test Suite](https://img.shields.io/badge/Tests-16%2F16%20Passing-brightgreen)](./docs/TEST_RESULTS.md)
 
 ---
+
+## 📚 Rectified Engineering Documentation (`docs/`)
+- [Repository Audit (`docs/CURRENT_AUDIT.md`)](./docs/CURRENT_AUDIT.md)
+- [System Architecture (`docs/ARCHITECTURE.md`)](./docs/ARCHITECTURE.md)
+- [Multi-Agent Workflow (`docs/AGENT_WORKFLOW.md`)](./docs/AGENT_WORKFLOW.md)
+- [External API Integrations (`docs/API_INTEGRATIONS.md`)](./docs/API_INTEGRATIONS.md)
+- [Booking Capabilities & Limitations (`docs/BOOKING_LIMITATIONS.md`)](./docs/BOOKING_LIMITATIONS.md)
+- [Verification & Test Results (`docs/TEST_RESULTS.md`)](./docs/TEST_RESULTS.md)
+- [Supervisor Evaluation Guide (`docs/SUPERVISOR_DEMO.md`)](./docs/SUPERVISOR_DEMO.md)
 
 ## 📌 Executive Overview
 

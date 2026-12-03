@@ -705,9 +705,9 @@ class UnifiedTravelService:
         origin: str,
         destination: str,
         departure_date: str,
-        return_date: Optional[str] = None,
         passengers: int = 1,
         cabin_class: str = "economy",
+        return_date: Optional[str] = None,
     ) -> List[FlightOfferItem]:
         orig_code = resolve_iata(origin, "HYD")
         dest_code = resolve_iata(destination, "DEL")
