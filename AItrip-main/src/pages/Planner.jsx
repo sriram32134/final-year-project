@@ -44,8 +44,9 @@ export function PlannerPage() {
   const minDate = defaultDates.minDate;
   const [validationError, setValidationError] = useState('');
 
-  const [days, setDays] = useState(4);
+  const [days, setDays] = useState(5);
   const [travelers, setTravelers] = useState(2);
+  const [budget, setBudget] = useState(40000);
   const [budgetTier, setBudgetTier] = useState('Comfort (Curated Boutique)');
   const [travelStyle, setTravelStyle] = useState('Bespoke Cultural & Scenic Discovery');
   const [pace, setPace] = useState('Moderate (Balanced Exploration)');
@@ -120,7 +121,15 @@ export function PlannerPage() {
       }
     }
 
-    // 5. Detect budget tier
+    // 5. Detect budget tier & exact numeric budget (e.g. "under ₹40,000" or "budget 25000")
+    const budgetNumMatch = text.match(/(?:under|budget|max|within|rs\.?|inr|₹)\s*₹?\s*([\d,]{4,7})/i);
+    if (budgetNumMatch && budgetNumMatch[1]) {
+      const parsedBudget = parseInt(budgetNumMatch[1].replace(/,/g, ''), 10);
+      if (parsedBudget >= 3000) {
+        setBudget(parsedBudget);
+        applied.push(`Budget: ₹${parsedBudget.toLocaleString('en-IN')}`);
+      }
+    }
     if (/luxury|5-star|premium|heritage/i.test(text)) {
       detectedTier = 'Ultra Luxury Heritage';
     } else if (/budget|backpacker|hostel|cheap|affordable|under ₹?1[0-5],?000/i.test(text)) {
@@ -323,6 +332,7 @@ export function PlannerPage() {
         startDate,
         endDate,
         travelers: Number(travelers),
+        budget: Number(budget) || 40000,
         budgetTier,
         travelStyle,
         pace,
@@ -535,21 +545,32 @@ export function PlannerPage() {
                 </select>
               </div>
 
-              {/* Budget Tier */}
+              {/* Budget Tier & Total Budget */}
               <div className="space-y-1.5">
                 <label className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
                   <DollarSign className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>BUDGET TIER</span>
+                  <span>TOTAL TRIP BUDGET (₹ INR)</span>
                 </label>
-                <select
-                  value={budgetTier}
-                  onChange={(e) => setBudgetTier(e.target.value)}
-                  className="w-full bg-space-950 border border-white/15 rounded-xl px-4 py-3 text-sm text-white font-sans focus:outline-none focus:border-cyan-400 cursor-pointer"
-                >
-                  <option value="Comfort (Curated Boutique)">Comfort Boutique</option>
-                  <option value="Backpacker / Value">Value Explorer</option>
-                  <option value="Ultra Luxury Heritage">Ultra Luxury</option>
-                </select>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min="2000"
+                    step="1000"
+                    value={budget}
+                    onChange={(e) => setBudget(Number(e.target.value))}
+                    className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-3 text-sm text-white font-mono focus:outline-none focus:border-cyan-400"
+                    required
+                  />
+                  <select
+                    value={budgetTier}
+                    onChange={(e) => setBudgetTier(e.target.value)}
+                    className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-3 text-xs text-white font-sans focus:outline-none focus:border-cyan-400 cursor-pointer"
+                  >
+                    <option value="Comfort (Curated Boutique)">Comfort Boutique</option>
+                    <option value="Backpacker / Value">Value Explorer</option>
+                    <option value="Ultra Luxury Heritage">Ultra Luxury</option>
+                  </select>
+                </div>
               </div>
 
               {/* Travel Pace */}

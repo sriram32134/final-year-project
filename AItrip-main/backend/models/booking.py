@@ -4,8 +4,20 @@ Defines real-world flight & hotel offer revalidation, reservation order creation
 persistence summaries, and supplier status representations.
 """
 
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Literal
 from pydantic import BaseModel, Field
+
+BookingStateType = Literal[
+    "SEARCHED",
+    "OFFER_SELECTED",
+    "REVALIDATION_REQUIRED",
+    "PENDING_USER_APPROVAL",
+    "SANDBOX_CONFIRMED",
+    "EXTERNAL_CHECKOUT",
+    "CONFIRMED",
+    "FAILED",
+    "CANCELLED",
+]
 
 
 class OfferRevalidationRequest(BaseModel):
@@ -13,15 +25,23 @@ class OfferRevalidationRequest(BaseModel):
     service_type: str  # "flight" or "hotel"
     provider: str
     expected_price_inr: Optional[float] = None
+    return_date: Optional[str] = None
+    passengers: int = 1
+    raw_offer_payload: Optional[Dict[str, Any]] = None
 
 
 class OfferRevalidationResponse(BaseModel):
     is_valid: bool
+    state: BookingStateType = "PENDING_USER_APPROVAL"
     offer_id: str
     service_type: str
     provider: str
+    booking_mode: str = "external_checkout"  # "sandbox", "production", "external_checkout"
+    is_live_api: bool = False
     current_price_inr: float
     price_changed: bool = False
+    expires_at: Optional[str] = None
+    requires_user_approval: bool = True
     message: str
     cancellation_policy: str
     terms: str
@@ -42,15 +62,24 @@ class CreateOrderRequest(BaseModel):
     total_price_inr: float = Field(..., ge=0)
     special_requests: Optional[str] = None
     agreed_terms: bool = True
+    user_approved: bool = True
+    booking_mode: Optional[str] = None  # "sandbox", "production", "external_checkout"
+    idempotency_key: Optional[str] = None
+    redirect_url: Optional[str] = None
+    passenger_details: Optional[List[Dict[str, Any]]] = None
     payment_method: Optional[str] = "authorized_checkout"
 
 
 class CreateOrderResponse(BaseModel):
     success: bool
-    status: str  # "CONFIRMED", "UNRESERVED", "PENDING_APPROVAL", "FAILED"
+    status: BookingStateType
     order_id: str
     provider: str
+    booking_mode: str = "external_checkout"
+    is_sandbox: bool = False
     supplier_reference: Optional[str] = None
+    supplier_evidence: Optional[Dict[str, Any]] = None
+    idempotency_reused: bool = False
     item_title: str
     total_price_inr: float
     booking_date: str
@@ -67,7 +96,11 @@ class BookingRecordDTO(BaseModel):
     service_type: str
     offer_id: str
     provider: str
+    booking_mode: str = "external_checkout"
+    is_sandbox: bool = False
     supplier_reference: Optional[str] = None
+    supplier_evidence: Optional[Dict[str, Any]] = None
+    idempotency_key: Optional[str] = None
     status: str
     customer_name: str
     customer_email: str
@@ -78,6 +111,8 @@ class BookingRecordDTO(BaseModel):
     passengers_or_guests: int = 1
     total_price_inr: float
     currency: str = "INR"
+    cancellation_policy: Optional[str] = None
+    error_message: Optional[str] = None
     created_at: str
 
 

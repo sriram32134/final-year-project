@@ -59,23 +59,35 @@ def haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) ->
 # 0. Memory Agent Node (Persistent Preferences & Traveler Profile)
 # =========================================================================
 async def memory_agent_node(state: TripPlanningState) -> Dict[str, Any]:
-    from backend.routers.preferences import _USER_PREFS
+    saved_dietary = ["Vegetarian / Plant-Forward"]
+    saved_transit = "Express Rail & Commercial Flight"
+    saved_styles = ["Nature & Scenic Panoramas", "Heritage & Architecture"]
+    saved_tier = "Comfort (Curated Boutique)"
+    saved_pace = "Moderate (Balanced Exploration)"
 
-    saved_dietary = _USER_PREFS.get("dietary", ["Vegetarian / Plant-Forward"])
-    saved_transit = _USER_PREFS.get("transitPreference", "Express Rail & Scenic Roadways")
-    saved_styles = _USER_PREFS.get("favoriteStyles", ["Nature & Scenic Panoramas", "Heritage & Architecture"])
-    saved_tier = _USER_PREFS.get("hotelTier", "Comfort (Curated Boutique)")
-    saved_pace = _USER_PREFS.get("pace", "Moderate (Balanced Exploration)")
+    try:
+        from backend.database import SessionLocal
+        from backend.models.db_models import UserPreference
+        with SessionLocal() as db:
+            pref = db.query(UserPreference).filter(UserPreference.user_id == "default-traveler").first()
+            if pref:
+                saved_dietary = [x.strip() for x in (pref.dietary or "").split(",") if x.strip()] or saved_dietary
+                saved_transit = pref.transit_preference or saved_transit
+                saved_styles = [x.strip() for x in (pref.favorite_styles or "").split(",") if x.strip()] or saved_styles
+                saved_tier = pref.hotel_tier or saved_tier
+                saved_pace = pref.pace or saved_pace
+    except Exception as e:
+        logger.debug(f"MemoryAgent DB fallback: {e}")
 
     current_prefs = list(state.get("preferences", []))
-    merged_prefs = list(set(current_prefs + [s.lower() for s in saved_styles] + [d.lower() for d in saved_dietary]))
+    merged_prefs = list(dict.fromkeys(current_prefs + [s.lower() for s in saved_styles] + [d.lower() for d in saved_dietary]))
 
-    events = state.get("agent_events", [])
+    events = list(state.get("agent_events", []))
     events.append({
         "agent": "MemoryAgent",
         "status": "completed",
-        "message": f"Retrieved traveler profile: Dietary={', '.join(saved_dietary)}, Transit={saved_transit}, Styles={', '.join(saved_styles)}.",
-        "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+        "message": f"Loaded persistent traveler profile: Dietary={', '.join(saved_dietary)}, Transit={saved_transit}, Tier={saved_tier}.",
+        "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
         "details": {
             "dietary": saved_dietary,
             "transitPreference": saved_transit,
@@ -310,13 +322,15 @@ async def transport_agent_node(state: TripPlanningState) -> Dict[str, Any]:
     travelers_count = max(1, int(state.get("travelers", 1)))
     def_start = (datetime.now(timezone.utc) + timedelta(days=14)).strftime("%Y-%m-%d")
     travel_date = str(state.get("startDate") or state.get("start_date") or def_start)
+    return_date = state.get("endDate") or state.get("end_date")
     trip_id = state.get("trip_id") or state.get("tripId") or ""
 
-    # Call Unified Travel Service for real flight search (Duffel / Amadeus / Verified commercial airlines)
+    # Call Unified Travel Service for flight offers (Duffel / Amadeus / Honest Corridor Estimate)
     flight_offers_raw = await UnifiedTravelService.search_flights(
         origin=origin_name,
         destination=dest_name,
         departure_date=travel_date,
+        return_date=str(return_date) if return_date else None,
         passengers=travelers_count,
     )
 
@@ -334,31 +348,33 @@ async def transport_agent_node(state: TripPlanningState) -> Dict[str, Any]:
     redirect_dicts = [b.model_dump() for b in booking_redirects]
     primary_redirect_url = top_flight.booking_url if top_flight and top_flight.booking_url else (booking_redirects[0].target_url if booking_redirects else "")
 
-    airline_title = f"{top_flight.airline} ({top_flight.flight_number})" if top_flight else "Scheduled Flight"
+    airline_title = f"{top_flight.airline} ({top_flight.flight_number})" if top_flight else "Estimated Air Corridor"
     cost_per_person = top_flight.price_inr if top_flight else 4500.0
-    duration_str = top_flight.duration if top_flight else "2h 30m"
-    aircraft_name = top_flight.aircraft if top_flight else "Airbus A320neo"
+    duration_str = top_flight.duration if top_flight else "2h–3h (Estimated)"
+    aircraft_name = top_flight.aircraft if top_flight else "Verify Carrier Aircraft"
+    is_live_flight = bool(top_flight and top_flight.is_live_api)
 
-    events = state.get("agent_events", [])
+    events = list(state.get("agent_events", []))
     events.append({
         "agent": "TransportAgent",
         "status": "completed",
         "message": (
-            f"Found {len(flight_offers_raw)} flight offers for {origin_name} ({resolve_iata(origin_name)}) -> "
-            f"{dest_name} ({resolve_iata(dest_name)}) [{distance_km:,} km, Top option: {airline_title}, Duration {duration_str}, ₹{cost_per_person:,.0f}/person]."
+            f"Evaluated {len(flight_offers_raw)} flight option(s) for {origin_name} ({resolve_iata(origin_name)}) -> "
+            f"{dest_name} ({resolve_iata(dest_name)}) [{distance_km:,} km | "
+            f"{'LIVE API' if is_live_flight else 'ESTIMATED CORRIDOR (Keys unconfigured)'} | ₹{cost_per_person:,.0f}/person]."
         ),
-        "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+        "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
         "details": {
             "topAirline": airline_title,
             "flightOffersCount": len(flight_offers_raw),
-            "status": "AVAILABLE_FOR_REVIEW",
+            "status": "LIVE_OFFERS_READY" if is_live_flight else "EXTERNAL_SEARCH_REQUIRED",
             "pricePerPerson": cost_per_person,
             "duration": duration_str,
-            "dataProvenance": top_flight.data_provenance if top_flight else "VERIFIED_SEARCH",
+            "isLiveApi": is_live_flight,
+            "dataProvenance": top_flight.data_provenance if top_flight else "ESTIMATED_CORRIDOR",
         },
     })
 
-    # Multi-modal options
     transit_options = [
         {
             "mode": "Flight",
@@ -366,45 +382,44 @@ async def transport_agent_node(state: TripPlanningState) -> Dict[str, Any]:
             "duration": duration_str,
             "estimatedCost": cost_per_person,
             "hub": f"{resolve_iata(origin_name)} → {resolve_iata(dest_name)}",
-            "dataQuality": top_flight.data_provenance if top_flight else "VERIFIED_SEARCH",
+            "dataQuality": top_flight.data_provenance if top_flight else "ESTIMATED_CORRIDOR",
         }
     ]
-    if distance_km <= 800:
-        transit_options.append({
-            "mode": "Express Rail",
-            "title": "Vande Bharat / Superfast Express",
-            "duration": f"{round(distance_km / 75 + 1.5):.0f}h 30m",
-            "estimatedCost": round(distance_km * 2.2 + 800),
-            "hub": f"{origin_name} Central → {dest_name} Junction",
-            "dataQuality": "ESTIMATED",
-        })
 
     transport_payload = {
         "origin": origin_name,
         "destination": dest_name,
+        "departureDate": travel_date,
+        "returnDate": str(return_date) if return_date else None,
         "distanceKm": distance_km,
-        "primaryMode": f"Scheduled Flight: {airline_title}",
-        "transitTime": f"{duration_str} flight",
+        "primaryMode": f"Flight: {airline_title}",
+        "transitTime": f"{duration_str}",
         "duration": duration_str,
-        "departureTime": top_flight.departure_time if top_flight else "06:30",
-        "arrivalTime": top_flight.arrival_time if top_flight else "09:00",
+        "departureTime": top_flight.departure_time if top_flight else "Check Portal",
+        "arrivalTime": top_flight.arrival_time if top_flight else "Check Portal",
         "departureAirportCode": resolve_iata(origin_name),
         "arrivalAirportCode": resolve_iata(dest_name),
         "departureAirport": f"{origin_name} Airport ({resolve_iata(origin_name)})",
         "arrivalAirport": f"{dest_name} Airport ({resolve_iata(dest_name)})",
         "aircraft": aircraft_name,
         "stops": top_flight.stops if top_flight else 0,
-        "airline": top_flight.airline if top_flight else "IndiGo",
-        "flightNumber": top_flight.flight_number if top_flight else "6E-210",
+        "airline": top_flight.airline if top_flight else "Air Corridor Estimate",
+        "flightNumber": top_flight.flight_number if top_flight else "ESTIMATED-CORRIDOR",
         "estimatedCostPerPerson": cost_per_person,
-        "provider": top_flight.provider if top_flight else "verified_search",
+        "provider": top_flight.provider if top_flight else "corridor_estimator",
+        "isLiveApi": is_live_flight,
         "isAutomatedBooking": False,
-        "bookingStatus": "UNRESERVED (Search Required)",
+        "bookingStatus": "REVALIDATION_REQUIRED" if is_live_flight else "EXTERNAL_CHECKOUT",
         "portalUrl": primary_redirect_url,
         "bookingRedirects": redirect_dicts,
         "transitOptions": transit_options,
-        "dataQuality": top_flight.data_provenance if top_flight else "VERIFIED_SEARCH",
-        "disclaimer": "Live airline offers retrieved from authorized travel search providers. Purchase finalized on official provider site.",
+        "dataQuality": top_flight.data_provenance if top_flight else "ESTIMATED_CORRIDOR",
+        "unavailableReason": top_flight.unavailable_reason if top_flight else "Live airline credentials absent; external search portals active.",
+        "disclaimer": (
+            "Live airline offers retrieved from supplier API. Revalidate before confirmation."
+            if is_live_flight
+            else "Supplier flight API keys (Duffel/Amadeus) unavailable — showing estimated corridor allowance. Complete live search & booking on Google Flights / MakeMyTrip."
+        ),
     }
 
     return {
@@ -490,21 +505,26 @@ async def hotel_agent_node(state: TripPlanningState) -> Dict[str, Any]:
         "image": h_img,
         "hotelId": top_hotel.id if top_hotel else f"{dest_name[:3]}-001",
         "bookingReference": None,
-        "bookingStatus": "UNRESERVED (Search Required)",
+        "bookingStatus": "UNRESERVED (External Checkout)",
         "checkinDate": checkin_date,
         "checkoutDate": checkout_date,
         "guests": travelers_count,
         "guestName": state.get("passenger_name", "Traveler"),
-        "roomType": top_hotel.room_type if top_hotel else "Deluxe Room",
+        "roomType": top_hotel.room_type if top_hotel else "Deluxe Room (Tier Estimate)",
         "nightlyRateINR": h_rate,
         "totalPriceINR": h_rate * max(1, int(state.get("duration_days", 4)) - 1),
+        "isLiveRate": top_hotel.is_live_rate if top_hotel else False,
         "amenities": top_hotel.amenities if top_hotel else ["High-Speed Wi-Fi", "Balcony View", "Central Location"],
-        "provider": "Geoapify Places & Google Hotels",
+        "selectionRationale": (
+            f"{h_name} was discovered via live Geoapify GIS proximity around {dest_name} and matched to your '{tier}' "
+            f"tier estimate (~₹{h_rate:,.0f}/night). Live room inventory & final tariff must be confirmed on Booking.com / Google Hotels."
+        ),
+        "provider": "Geoapify GIS & Google Hotels",
         "isAutomatedBooking": False,
         "portalUrl": primary_hotel_url,
         "bookingRedirects": hotel_redirect_dicts,
         "dataQuality": top_hotel.data_provenance if top_hotel else "GEOAPIFY_VERIFIED",
-        "disclaimer": "Real hotel property verified via Geoapify GIS database. Live availability & bookings completed directly with hotel / Booking.com.",
+        "disclaimer": "Real property name/location verified via Geoapify GIS; nightly price is a tier estimate (live hotel inventory requires partner API).",
     }
 
     return {
@@ -752,15 +772,16 @@ async def optimizer_node(state: TripPlanningState) -> Dict[str, Any]:
     weather = state.get("weather_data", {})
     rain_risk = weather.get("rainProbability", 0) > 55
 
-    optimizations: List[str] = [
-        "Grouped geographically clustered waypoints to restrict transit time to <20 mins.",
-        "Calibrated daily schedule around live meteorological conditions.",
-        "Integrated authentic local dining recommendations with vegetarian & regional options.",
+    optimizations: List[str] = list(state.get("optimizations") or []) + [
+        "Sequenced Geoapify waypoints using Haversine nearest-neighbor distance optimization.",
+        "Calibrated daily schedule around meteorological conditions and travel buffers.",
+        "Integrated authentic regional dining options matching traveler preferences.",
     ]
+    optimizations = list(dict.fromkeys(optimizations))
 
     budget_conflict = next((c for c in conflicts if c.get("type") == "budget_deficit"), None)
     if budget_conflict:
-        optimizations.append("Optimized activity fees and transit modes to balance allocated budget.")
+        optimizations.append("Budget deficit flagged cleanly after optimization passes; consider shifting travel dates or transit tier.")
 
     day_themes = [
         ("Arrival, Orientation & Panoramic Sunset", "Acclimatize and take in signature vistas."),
@@ -811,7 +832,7 @@ async def optimizer_node(state: TripPlanningState) -> Dict[str, Any]:
             "category": p1_cat,
             "cost": 200 * travelers,
             "duration": "2.0 hours",
-            "transitTime": "15 mins transit",
+            "transitTime": f"{poi_1.get('estTransitMins', 15) if poi_1 else 15} mins transit",
             "icon": "Sun",
         }
 
@@ -826,7 +847,7 @@ async def optimizer_node(state: TripPlanningState) -> Dict[str, Any]:
             "category": p2_cat,
             "cost": 150 * travelers,
             "duration": "2.5 hours",
-            "transitTime": "20 mins transit",
+            "transitTime": f"{poi_2.get('estTransitMins', 20) if poi_2 else 20} mins transit",
             "icon": "Compass",
         }
 
@@ -901,11 +922,13 @@ async def replanning_node(state: TripPlanningState) -> Dict[str, Any]:
     current_trip = state.get("itinerary", [])
 
     events = state.get("agent_events", [])
+    preserved = state.get("preserved_bookings") or []
+    sim_label = "[SIMULATED DISRUPTION]" if "delay" in str(disruption).lower() or "delay" in str(change).lower() else "[DYNAMIC DISRUPTION]"
     events.append({
         "agent": "ReplanningAgent",
         "status": "replanned",
-        "message": f"Autonomous dynamic replan executed: Adapted itinerary for '{change}'.",
-        "timestamp": datetime.utcnow().strftime("%H:%M:%S"),
+        "message": f"{sim_label} Autonomous dynamic replan executed for '{change}' (Confirmed bookings preserved: {len(preserved)}).",
+        "timestamp": datetime.now(timezone.utc).strftime("%H:%M:%S"),
     })
 
     adaptations: List[str] = []
@@ -945,8 +968,13 @@ async def replanning_node(state: TripPlanningState) -> Dict[str, Any]:
 
     if not adaptations:
         adaptations.append("Optimized transit buffers and re-calibrated waypoint sequence.")
+    if preserved:
+        adaptations.append(f"Preserved {len(preserved)} confirmed/sandbox reservation(s) unchanged.")
 
-    replan_summary = f"Itinerary dynamically adapted to ensure zero travel friction following: {change}."
+    replan_summary = (
+        f"{sim_label} Itinerary dynamically adapted to ensure zero travel friction following: {change}. "
+        f"Existing reservations preserved: {len(preserved)}."
+    )
 
     return {
         "itinerary": updated_itinerary,

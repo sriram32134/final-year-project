@@ -32,6 +32,9 @@ import {
   CloudRain,
   Building,
   ArrowRight,
+  Cpu,
+  Terminal,
+  Activity,
 } from 'lucide-react';
 
 export function TripDetailsPage({ onTriggerDelaySim }) {
@@ -60,9 +63,10 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
             ...prev.transport,
             flight: {
               ...prev.transport?.flight,
-              pnr: bookingData.reference,
-              bookingReference: bookingData.reference,
-              status: 'CONFIRMED',
+              pnr: bookingData.reference || null,
+              bookingReference: bookingData.reference || null,
+              bookingMode: bookingData.bookingMode || 'external_checkout',
+              status: bookingData.status || 'EXTERNAL_CHECKOUT',
             },
           },
         };
@@ -71,8 +75,9 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
           ...prev,
           hotel: {
             ...prev.hotel,
-            bookingReference: bookingData.reference,
-            bookingStatus: 'CONFIRMED',
+            bookingReference: bookingData.reference || null,
+            bookingMode: bookingData.bookingMode || 'external_checkout',
+            bookingStatus: bookingData.status || 'EXTERNAL_CHECKOUT',
           },
         };
       }
@@ -99,11 +104,61 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
   const [selectedActivity, setSelectedActivity] = useState(null);
   const [packingList, setPackingList] = useState([]);
 
-  // Dynamic Replanning State
+  // Dynamic Replanning & Conversational / Monitoring State
   const [isReplanModalOpen, setIsReplanModalOpen] = useState(false);
   const [isReplanning, setIsReplanning] = useState(false);
   const [replanSuccessMessage, setReplanSuccessMessage] = useState(null);
   const [customDisruption, setCustomDisruption] = useState('');
+  const [chatInstruction, setChatInstruction] = useState('');
+  const [isModifying, setIsModifying] = useState(false);
+  const [modifyFeedback, setModifyFeedback] = useState(null);
+  const [monitorReport, setMonitorReport] = useState(null);
+  const [isMonitoring, setIsMonitoring] = useState(false);
+
+  const handleConversationalModify = async (e) => {
+    e.preventDefault();
+    if (!chatInstruction.trim() || !trip?.id) return;
+    setIsModifying(true);
+    setModifyFeedback(null);
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+    try {
+      const res = await fetch(`${backendUrl}/api/trips/${trip.id}/modify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruction: chatInstruction.trim() }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.itinerary) {
+          setTrip((prev) => ({ ...prev, days: data.itinerary }));
+        }
+        setModifyFeedback(data.message || 'Targeted itinerary update applied.');
+        setChatInstruction('');
+      } else {
+        setModifyFeedback('Conversational modification failed — trip may not be persisted on backend.');
+      }
+    } catch (err) {
+      setModifyFeedback(`Error: ${err.message}`);
+    } finally {
+      setIsModifying(false);
+    }
+  };
+
+  const handleRunMonitor = async () => {
+    if (!trip?.id) return;
+    setIsMonitoring(true);
+    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+    try {
+      const res = await fetch(`${backendUrl}/api/trips/${trip.id}/monitor`);
+      if (res.ok) {
+        setMonitorReport(await res.json());
+      }
+    } catch (err) {
+      console.warn('Monitor check error:', err);
+    } finally {
+      setIsMonitoring(false);
+    }
+  };
 
   useEffect(() => {
     if (!id) return;
@@ -223,12 +278,13 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
   };
 
   const tabs = [
+    { id: 'transport', label: 'FLIGHTS & TRANSIT', icon: Plane },
     { id: 'itinerary', label: 'ITINERARY & MAP', icon: Map },
     { id: 'budget', label: 'BUDGET & EXPENSES', icon: DollarSign },
-    { id: 'transport', label: 'FLIGHTS & TRANSIT', icon: Plane },
     { id: 'hotel', label: 'BOUTIQUE STAY', icon: Hotel },
     { id: 'packing', label: 'WEATHER & PACKING', icon: Sun },
     { id: 'emergency', label: 'SAFETY & EMERGENCY', icon: ShieldAlert },
+    { id: 'agents', label: 'AGENTS & OPS', icon: Cpu },
   ];
 
   const hasConfirmedBookings = bookingSuccess === 'full_success' || Boolean(trip?.transport?.flight?.pnr && trip?.hotel?.bookingReference) || Boolean(pnrParam && hotelRefParam);
@@ -315,8 +371,10 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
         </div>
       </div>
 
-      {/* Verified Reservation Banner */}
-      {!bookingNoticeDismissed && (trip?.transport?.flight?.status === 'CONFIRMED' || trip?.hotel?.bookingStatus === 'CONFIRMED' || trip?.hotel?.bookingReference) && (
+      {/* Reservation / External Checkout Status Banner */}
+      {!bookingNoticeDismissed &&
+        (['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip?.transport?.flight?.status) ||
+          ['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip?.hotel?.bookingStatus)) && (
         <div className="bg-gradient-to-r from-cyan-950/95 via-space-900 to-emerald-950/95 border-b border-cyan-400/50 py-4 px-4 sm:px-8 shadow-2xl animate-fade-in">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
@@ -325,13 +383,20 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
               </div>
               <div>
                 <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-2">
-                  <span>✓ VERIFIED TRAVEL RESERVATION CONFIRMED</span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] border border-emerald-500/30">Stored in Database</span>
+                  <span>
+                    {trip.transport?.flight?.status === 'CONFIRMED' || trip.hotel?.bookingStatus === 'CONFIRMED'
+                      ? '✓ LIVE SUPPLIER BOOKING CONFIRMED'
+                      : trip.transport?.flight?.status === 'SANDBOX_CONFIRMED'
+                      ? '✓ DUFFEL SANDBOX TEST ORDER CONFIRMED (NON-LIVE)'
+                      : '➔ BOOKING SELECTION RECORDED FOR EXTERNAL CHECKOUT'}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] border border-emerald-500/30">Persisted in DB</span>
                 </div>
                 <div className="text-sm font-bold text-white font-sans mt-0.5">
-                  {trip.transport?.flight?.status === 'CONFIRMED' && `Flight Confirmed (Ref: ${trip.transport?.flight?.bookingReference || trip.transport?.flight?.pnr || 'CONFIRMED'})`}
-                  {trip.transport?.flight?.status === 'CONFIRMED' && (trip.hotel?.bookingStatus === 'CONFIRMED' || trip.hotel?.bookingReference) && ' • '}
-                  {(trip.hotel?.bookingStatus === 'CONFIRMED' || trip.hotel?.bookingReference) && `Stay Reserved (${trip.hotel?.name || 'Hotel'} • Ref: ${trip.hotel?.bookingReference || 'CONFIRMED'})`}
+                  {trip.transport?.flight?.status && ['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip.transport?.flight?.status) &&
+                    `Flight: ${trip.transport.flight.status}${trip.transport.flight.bookingReference ? ` (${trip.transport.flight.bookingReference})` : ''}`}
+                  {trip.hotel?.bookingStatus && ['CONFIRMED', 'SANDBOX_CONFIRMED', 'EXTERNAL_CHECKOUT'].includes(trip.hotel?.bookingStatus) &&
+                    ` • Stay: ${trip.hotel.bookingStatus}${trip.hotel.bookingReference ? ` (${trip.hotel.bookingReference})` : ''}`}
                 </div>
               </div>
             </div>
@@ -603,17 +668,23 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
-                {['Day 1', 'Day 2', 'Day 3', 'Day 4'].map((d, i) => (
-                  <div key={d} className="p-3 rounded-2xl bg-white/5 border border-white/5">
-                    <div className="text-[10px] font-mono text-slate-400 uppercase">{d}</div>
-                    <div className="text-lg font-bold text-amber-400 my-1">
-                      {trip.weather?.tempC ? trip.weather.tempC + (i % 2) : 24 + i}°C
+                {trip.weather?.dailyForecasts && trip.weather.dailyForecasts.length > 0 ? (
+                  trip.weather.dailyForecasts.slice(0, 4).map((df, i) => (
+                    <div key={df.date || i} className="p-3 rounded-2xl bg-white/5 border border-white/5">
+                      <div className="text-[10px] font-mono text-slate-400 uppercase">{df.date || `Day ${i + 1}`}</div>
+                      <div className="text-lg font-bold text-amber-400 my-1">
+                        {df.max_temp != null ? `${Math.round(df.max_temp)}°C` : '--'}
+                      </div>
+                      <div className="text-[10px] text-slate-300">
+                        Rain: {df.precipitation_prob ?? 0}%
+                      </div>
                     </div>
-                    <div className="text-[10px] text-slate-300">
-                      {trip.weather?.condition ? trip.weather.condition.split('&')[0] : 'Clear'}
-                    </div>
+                  ))
+                ) : (
+                  <div className="col-span-full p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-xs text-amber-200 font-mono text-left">
+                    Weather provenance: {trip.weather?.dataQuality || 'OPEN-METEO BASELINE'} — multi-day forecast array unavailable beyond 16-day forecast window.
                   </div>
-                ))}
+                )}
               </div>
             </div>
 
@@ -654,6 +725,154 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
                 ))}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* TAB 7: AGENTS, CONFLICTS, MONITORING & CONVERSATIONAL MODIFICATION */}
+        {activeTab === 'agents' && (
+          <div className="space-y-8 animate-fade-in">
+            {/* Conversational Modification & On-Demand Monitoring */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form onSubmit={handleConversationalModify} className="p-6 rounded-3xl bg-space-900/70 border border-white/10 space-y-4">
+                <div className="text-xs font-bold tracking-widest text-cyan-400 uppercase font-mono flex items-center gap-2">
+                  <Sparkles className="w-4 h-4" />
+                  <span>CONVERSATIONAL TRIP MODIFIER</span>
+                </div>
+                <p className="text-xs text-slate-300">
+                  Modify itinerary activities via natural language without regenerating confirmed flights or stays.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={chatInstruction}
+                    onChange={(e) => setChatInstruction(e.target.value)}
+                    placeholder="e.g. Swap Day 1 morning for a local food market walk"
+                    className="flex-1 bg-space-950 border border-white/15 rounded-xl px-4 py-2.5 text-xs text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isModifying || !chatInstruction.trim()}
+                    className="px-4 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono cursor-pointer disabled:opacity-50"
+                  >
+                    {isModifying ? 'Updating...' : 'Apply'}
+                  </button>
+                </div>
+                {modifyFeedback && (
+                  <div className="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-xs text-emerald-200 font-mono">
+                    {modifyFeedback}
+                  </div>
+                )}
+              </form>
+
+              <div className="p-6 rounded-3xl bg-space-900/70 border border-white/10 space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold tracking-widest text-amber-400 uppercase font-mono flex items-center gap-2">
+                    <Activity className="w-4 h-4" />
+                    <span>MONITORING AGENT & PROVIDER DIAGNOSTICS</span>
+                  </div>
+                  <button
+                    onClick={handleRunMonitor}
+                    disabled={isMonitoring}
+                    className="px-4 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-white text-xs font-mono uppercase cursor-pointer"
+                  >
+                    {isMonitoring ? 'Checking...' : 'Run Live Check'}
+                  </button>
+                </div>
+                {monitorReport ? (
+                  <div className="p-3 rounded-xl bg-white/5 border border-white/10 text-xs font-mono space-y-1">
+                    <div className="text-cyan-300">Checked: {monitorReport.checkedAt}</div>
+                    <div>Weather: {monitorReport.weatherSnapshot?.tempC}°C ({monitorReport.weatherSnapshot?.condition}, {monitorReport.weatherSnapshot?.rainProbability}% rain)</div>
+                    <div className="text-slate-400 text-[11px]">{monitorReport.flightStatusSource}</div>
+                  </div>
+                ) : (
+                  <div className="text-xs text-slate-400 font-mono">
+                    Duffel API: {trip.providerAvailability?.duffel?.mode || 'unconfigured'} • Amadeus API: {trip.providerAvailability?.amadeus?.mode || 'unconfigured'} • Geoapify GIS: active
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Conflicts & Optimization Passes */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <div className="p-6 rounded-3xl bg-space-900/60 border border-white/10 space-y-4">
+                <div className="text-xs font-bold tracking-widest text-amber-400 uppercase font-mono">
+                  CONFLICT RESOLUTION TIMELINE ({(trip.conflictsDetected || []).length})
+                </div>
+                {(trip.conflictsDetected || []).length === 0 ? (
+                  <div className="text-xs text-emerald-300 font-mono">✓ Zero unresolved schedule or budget conflicts detected.</div>
+                ) : (
+                  (trip.conflictsDetected || []).map((c, idx) => (
+                    <div key={idx} className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1">
+                      <div className="font-mono font-bold text-amber-300 uppercase">{c.type} • Severity: {c.severity}</div>
+                      <div className="text-white">{c.message}</div>
+                      <div className="text-slate-300 italic">{c.suggestedResolution}</div>
+                    </div>
+                  ))
+                )}
+
+                <div className="pt-2 space-y-2">
+                  <div className="text-[11px] font-mono text-cyan-400 uppercase font-bold">OPTIMIZATIONS APPLIED:</div>
+                  {(trip.optimizationsApplied || []).map((opt, idx) => (
+                    <div key={idx} className="text-xs text-slate-300 flex items-start gap-2">
+                      <CheckCircle className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                      <span>{opt}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Real LangGraph Execution Events */}
+              <div className="p-6 rounded-3xl bg-space-900/60 border border-white/10 space-y-4">
+                <div className="text-xs font-bold tracking-widest text-cyan-400 uppercase font-mono flex items-center gap-2">
+                  <Terminal className="w-4 h-4" />
+                  <span>LANGGRAPH EXECUTION LOGS ({(trip.agentEvents || []).length} NODES)</span>
+                </div>
+                <div className="space-y-2 max-h-80 overflow-y-auto pr-1 text-xs font-mono">
+                  {(trip.agentEvents || []).map((ev, idx) => (
+                    <div key={idx} className="p-2.5 rounded-xl bg-black/40 border border-white/5">
+                      <div className="flex justify-between text-[10px] text-cyan-300">
+                        <span>{ev.agent}</span>
+                        <span className="text-slate-500">{ev.timestamp}</span>
+                      </div>
+                      <div className="text-slate-200 font-sans mt-0.5">{ev.message}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Before/After Replanning History */}
+            {(trip.replanHistory || []).length > 0 && (
+              <div className="p-6 rounded-3xl bg-space-900/60 border border-white/10 space-y-4">
+                <div className="text-xs font-bold tracking-widest text-purple-400 uppercase font-mono">
+                  DYNAMIC REPLANNING REVISIONS (BEFORE / AFTER SNAPSHOTS)
+                </div>
+                <div className="space-y-3">
+                  {trip.replanHistory.map((rev, idx) => (
+                    <div key={idx} className="p-4 rounded-2xl bg-white/5 border border-white/10 text-xs space-y-2">
+                      <div className="flex justify-between font-mono text-cyan-300">
+                        <span>Revision #{rev.revisionNumber || idx + 1} • {rev.disruptionType || 'replan'}</span>
+                        <span className="text-slate-400">{rev.timestamp}</span>
+                      </div>
+                      <div className="text-white font-bold">{rev.conditionChange || rev.condition}</div>
+                      <div className="text-slate-300">{rev.summary}</div>
+                      {rev.beforeSnapshot && rev.afterSnapshot && (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-2 border-t border-white/10 text-[11px] font-mono">
+                          <div className="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/20">
+                            <div className="text-rose-300 font-bold mb-1">BEFORE (Day 1 First Activity):</div>
+                            <div className="text-slate-300">{rev.beforeSnapshot[0]?.activities?.[0]?.title || 'N/A'}</div>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/20">
+                            <div className="text-emerald-300 font-bold mb-1">AFTER (Day 1 First Activity):</div>
+                            <div className="text-slate-300">{rev.afterSnapshot[0]?.activities?.[0]?.title || 'N/A'}</div>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
