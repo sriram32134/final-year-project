@@ -12,15 +12,20 @@ import urllib.parse
 from typing import List, Optional, Dict, Any
 from backend.models.location import NormalizedLocation
 
+from dotenv import load_dotenv
+
+load_dotenv()
 logger = logging.getLogger(__name__)
 
-MAPTILER_API_KEY = (
-    os.getenv("MAPTILER_API_KEY")
-    or os.getenv("VITE_MAPTILER_API_KEY")
-    or ""
-).strip()
+def get_maptiler_key() -> str:
+    return (
+        os.getenv("MAPTILER_API_KEY")
+        or os.getenv("VITE_MAPTILER_API_KEY")
+        or ""
+    ).strip()
 
-REFERER_HEADER = os.getenv("FRONTEND_URL", "http://localhost:5173/")
+def get_referer() -> str:
+    return os.getenv("FRONTEND_URL", "http://localhost:5173/")
 
 class MapTilerLocationProvider:
     @staticmethod
@@ -54,18 +59,19 @@ class MapTilerLocationProvider:
         seen = set()
 
         # 1. MapTiler Global Geocoding API
-        if MAPTILER_API_KEY:
+        api_key = get_maptiler_key()
+        if api_key:
             try:
                 encoded_q = urllib.parse.quote(q)
                 url = f"https://api.maptiler.com/geocoding/{encoded_q}.json"
-                params = {"key": MAPTILER_API_KEY, "limit": limit, "language": "en"}
+                params = {"key": api_key, "limit": limit, "language": "en"}
                 headers = {
-                    "Referer": REFERER_HEADER,
-                    "Origin": REFERER_HEADER.rstrip("/"),
+                    "Referer": get_referer(),
+                    "Origin": get_referer().rstrip("/"),
                     "Accept": "application/json",
                 }
 
-                async with httpx.AsyncClient(timeout=6.0) as client:
+                async with httpx.AsyncClient(timeout=8.0) as client:
                     resp = await client.get(url, params=params, headers=headers)
                     if resp.status_code == 200:
                         data = resp.json()

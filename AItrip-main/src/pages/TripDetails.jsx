@@ -5,7 +5,9 @@ import { DayTimeline } from '../components/itinerary/DayTimeline.jsx';
 import { RouteMap } from '../components/itinerary/RouteMap.jsx';
 import { BudgetView } from '../components/budget/BudgetView.jsx';
 import { TransportView } from '../components/transport/TransportView.jsx';
+import { RealBookingModal } from '../components/booking/RealBookingModal.jsx';
 import { resolveExactPlaceImage } from '../components/globe/destinationImages.js';
+import { getDefaultTravelDates } from '../utils/dateUtils.js';
 import {
   Map,
   DollarSign,
@@ -43,15 +45,56 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
   const hotelNameParam = searchParams.get('hotelName');
   const [bookingNoticeDismissed, setBookingNoticeDismissed] = useState(false);
   const [pdfDownloadNotice, setPdfDownloadNotice] = useState(false);
+  const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+  const [bookingModalType, setBookingModalType] = useState('flight');
 
   const [trip, setTrip] = useState(null);
+
+  const handleBookingConfirmed = (bookingData) => {
+    setTrip((prev) => {
+      if (!prev) return prev;
+      if (bookingData.serviceType === 'flight') {
+        return {
+          ...prev,
+          transport: {
+            ...prev.transport,
+            flight: {
+              ...prev.transport?.flight,
+              pnr: bookingData.reference,
+              bookingReference: bookingData.reference,
+              status: 'CONFIRMED',
+            },
+          },
+        };
+      } else {
+        return {
+          ...prev,
+          hotel: {
+            ...prev.hotel,
+            bookingReference: bookingData.reference,
+            bookingStatus: 'CONFIRMED',
+          },
+        };
+      }
+    });
+  };
+  const urlTab = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState(
-    bookingSuccess === 'flight_success'
-      ? 'transport'
-      : bookingSuccess === 'hotel_success'
-      ? 'hotel'
-      : 'itinerary'
+    urlTab || (
+      bookingSuccess === 'flight_success'
+        ? 'transport'
+        : bookingSuccess === 'hotel_success'
+        ? 'hotel'
+        : 'transport' // As requested: default to Flights & Transit tab after planning
+    )
   );
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab');
+    if (tabParam) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
   const [activeDayIndex, setActiveDayIndex] = useState(0);
   const [selectedActivity, setSelectedActivity] = useState(null);
   const [packingList, setPackingList] = useState([]);
@@ -272,21 +315,23 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
         </div>
       </div>
 
-      {/* Demo Booking Confirmation Banners */}
-      {!bookingNoticeDismissed && hasConfirmedBookings && (
+      {/* Verified Reservation Banner */}
+      {!bookingNoticeDismissed && (trip?.transport?.flight?.status === 'CONFIRMED' || trip?.hotel?.bookingStatus === 'CONFIRMED' || trip?.hotel?.bookingReference) && (
         <div className="bg-gradient-to-r from-cyan-950/95 via-space-900 to-emerald-950/95 border-b border-cyan-400/50 py-4 px-4 sm:px-8 shadow-2xl animate-fade-in">
           <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-cyan-500/20 border border-cyan-400/40 flex items-center justify-center text-cyan-400 shrink-0">
+              <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
                 <CheckCircle className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-xs font-mono font-bold text-cyan-400 uppercase tracking-wider flex items-center gap-2">
-                  <span>🤖 100% Autonomous AI Agent Execution Complete</span>
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] border border-emerald-500/30">Zero Human Intervention</span>
+                <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider flex items-center gap-2">
+                  <span>✓ VERIFIED TRAVEL RESERVATION CONFIRMED</span>
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] border border-emerald-500/30">Stored in Database</span>
                 </div>
                 <div className="text-sm font-bold text-white font-sans mt-0.5">
-                  Flight Reserved (PNR: {pnrParam || trip.transport?.flight?.pnr || 'CONFIRMED'}) • Cheapest Stay Reserved ({hotelNameParam || trip.hotel?.name || 'Hotel'} • Ref: {hotelRefParam || trip.hotel?.bookingReference || 'CONFIRMED'})
+                  {trip.transport?.flight?.status === 'CONFIRMED' && `Flight Confirmed (Ref: ${trip.transport?.flight?.bookingReference || trip.transport?.flight?.pnr || 'CONFIRMED'})`}
+                  {trip.transport?.flight?.status === 'CONFIRMED' && (trip.hotel?.bookingStatus === 'CONFIRMED' || trip.hotel?.bookingReference) && ' • '}
+                  {(trip.hotel?.bookingStatus === 'CONFIRMED' || trip.hotel?.bookingReference) && `Stay Reserved (${trip.hotel?.name || 'Hotel'} • Ref: ${trip.hotel?.bookingReference || 'CONFIRMED'})`}
                 </div>
               </div>
             </div>
@@ -301,89 +346,7 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
               </button>
               <button
                 onClick={() => setBookingNoticeDismissed(true)}
-                className="px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 text-white font-bold text-xs uppercase tracking-wider font-mono transition-all cursor-pointer"
-              >
-                Explore Final Itinerary
-              </button>
-              <button
-                onClick={() => setBookingNoticeDismissed(true)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!bookingNoticeDismissed && bookingSuccess === 'flight_success' && (
-        <div className="bg-gradient-to-r from-emerald-950/90 via-space-900 to-emerald-950/90 border-b border-emerald-500/40 py-4 px-4 sm:px-8 shadow-2xl animate-fade-in">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 shrink-0">
-                <CheckCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-wider">
-                  ✓ Flight Booking Completed (Demo)
-                </div>
-                <div className="text-sm font-bold text-white font-sans">
-                  {trip.origin || trip.transport?.flight?.origin || 'Departure'} → {trip.destinationName || trip.transport?.flight?.destination || 'Destination'}
-                  {pnrParam ? ` • Booking Reference: ${pnrParam}` : ''}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => {
-                  setBookingNoticeDismissed(true);
-                  setActiveTab('itinerary');
-                }}
-                className="px-4 py-2 rounded-full bg-emerald-500 hover:bg-emerald-400 text-black font-black text-xs uppercase tracking-wider font-mono transition-all shadow cursor-pointer"
-              >
-                Continue Trip Planning
-              </button>
-              <button
-                onClick={() => setBookingNoticeDismissed(true)}
-                className="text-slate-400 hover:text-white p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {!bookingNoticeDismissed && bookingSuccess === 'hotel_success' && (
-        <div className="bg-gradient-to-r from-purple-950/90 via-space-900 to-purple-950/90 border-b border-purple-500/40 py-4 px-4 sm:px-8 shadow-2xl animate-fade-in">
-          <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-purple-500/20 border border-purple-400/40 flex items-center justify-center text-purple-400 shrink-0">
-                <CheckCircle className="w-5 h-5" />
-              </div>
-              <div>
-                <div className="text-xs font-mono font-bold text-purple-400 uppercase tracking-wider">
-                  ✓ Demo Hotel Booking Confirmed
-                </div>
-                <div className="text-sm font-bold text-white font-sans">
-                  {hotelNameParam || trip.hotel?.name || 'Curated Boutique Stay'} in {trip.destinationName}
-                  {hotelRefParam ? ` • Booking Reference: ${hotelRefParam}` : ''}
-                </div>
-              </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => {
-                  setBookingNoticeDismissed(true);
-                  setActiveTab('itinerary');
-                }}
-                className="px-4 py-2 rounded-full bg-purple-500 hover:bg-purple-400 text-white font-black text-xs uppercase tracking-wider font-mono transition-all shadow cursor-pointer"
-              >
-                Continue Trip Planning
-              </button>
-              <button
-                onClick={() => setBookingNoticeDismissed(true)}
-                className="text-slate-400 hover:text-white p-1"
+                className="text-slate-400 hover:text-white p-1 cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -500,8 +463,17 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
         {/* TAB 3: TRANSPORT VIEW */}
         {activeTab === 'transport' && (
           <TransportView
+            trip={trip}
             transport={trip.transport}
+            hotel={trip.hotel}
+            budget={trip.budget}
             onTriggerDelaySim={() => handleExecuteReplan('Flight arrival delayed by 3.5 hours', 'flight_delay')}
+            onOpenBookingModal={(type) => {
+              setBookingModalType(type || 'flight');
+              setIsBookingModalOpen(true);
+            }}
+            onBookingConfirmed={handleBookingConfirmed}
+            onSwitchToItinerary={() => setActiveTab('itinerary')}
           />
         )}
 
@@ -533,22 +505,38 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
                       </p>
                     </div>
 
-                    <div className="flex items-center gap-3 self-start">
+                    <div className="flex flex-wrap items-center gap-3 self-start">
+                      <button
+                        onClick={() => {
+                          setBookingModalType('hotel');
+                          setIsBookingModalOpen(true);
+                        }}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-black text-xs font-mono font-bold tracking-wider uppercase transition-all shadow-md hover:scale-105 cursor-pointer"
+                      >
+                        <Hotel className="w-3.5 h-3.5" />
+                        <span>Book / Compare Rooms</span>
+                        <span className="text-[9px] px-1.5 py-0.2 rounded bg-black/20 text-black font-bold">LIVE</span>
+                      </button>
                       <a
                         href={
-                          trip.hotel.portalUrl ||
-                          `http://localhost:5175/?destination=${encodeURIComponent(trip.destinationName || 'Paris')}&checkinDate=${encodeURIComponent(trip.startDate || '2026-10-10')}&checkoutDate=${encodeURIComponent(trip.endDate || '2026-10-14')}&guests=${trip.travelers || 2}&tripId=${trip.id}&returnUrl=${encodeURIComponent(typeof window !== 'undefined' ? window.location.href : 'http://localhost:5173')}`
+                          trip.hotel?.portalUrl?.startsWith('http')
+                            ? trip.hotel.portalUrl
+                            : `https://www.google.com/travel/hotels?q=${encodeURIComponent('Hotels in ' + (trip.hotel.name || trip.destinationName))}&dates=${encodeURIComponent(trip.startDate || getDefaultTravelDates().startDate)}%2C${encodeURIComponent(trip.endDate || getDefaultTravelDates().endDate)}`
                         }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-purple-600 hover:bg-purple-500 text-white text-xs font-mono font-bold tracking-wider uppercase transition-all shadow-md hover:scale-105"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white text-xs font-mono font-bold tracking-wider uppercase transition-all shadow-md"
                       >
-                        <Hotel className="w-3.5 h-3.5" />
-                        <span>BOOK HOTEL (DEMO) ↗</span>
+                        <span>Google Hotels ↗</span>
                       </a>
-                      <span className="px-3 py-1 rounded-full text-xs font-mono font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                        {trip.hotel.bookingStatus || 'CONFIRMED (AI AGENT)'}
-                      </span>
+                      <a
+                        href={`https://www.booking.com/searchresults.html?ss=${encodeURIComponent(trip.destinationName || 'Paris')}&checkin=${encodeURIComponent(trip.startDate || getDefaultTravelDates().startDate)}&checkout=${encodeURIComponent(trip.endDate || getDefaultTravelDates().endDate)}&group_adults=${trip.travelers || 2}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-blue-600/20 hover:bg-blue-600/30 text-blue-300 border border-blue-500/30 text-xs font-mono font-bold tracking-wider uppercase transition-all"
+                      >
+                        <span>Booking.com ↗</span>
+                      </a>
                     </div>
                   </div>
 
@@ -563,15 +551,19 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
                     </div>
                     <div>
                       <div className="text-slate-500 uppercase text-[10px]">ROOM TYPE</div>
-                      <div className="font-bold text-cyan-300 truncate">{trip.hotel.roomType || 'Deluxe Suite'}</div>
+                      <div className="font-bold text-cyan-300 truncate">{trip.hotel.roomType || 'Curated Deluxe Suite'}</div>
                     </div>
                     <div>
-                      <div className="text-slate-500 uppercase text-[10px]">BOOKING REF</div>
-                      <div className="font-bold text-cyan-400 truncate">
-                        {trip.hotel.bookingReference || hotelRefParam || 'HT-DEMO-CONFIRMED'}
+                      <div className="text-slate-500 uppercase text-[10px]">STATUS</div>
+                      <div className="font-bold text-amber-400 truncate">
+                        {trip.hotel.bookingReference ? `CONFIRMED: ${trip.hotel.bookingReference}` : 'UNRESERVED (Search Required)'}
                       </div>
                     </div>
                   </div>
+
+                  <p className="text-[11px] text-slate-400 italic">
+                    Disclaimer: AITrip provides personalized boutique accommodation recommendations. Room availability, cancellation policies, and final reservations are completed on official booking platforms.
+                  </p>
 
                   <div className="space-y-2">
                     <div className="text-xs font-mono uppercase text-slate-400 font-bold">
@@ -841,6 +833,14 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
           </button>
         </div>
       )}
+      {/* Real Travel Booking & Offer Revalidation Modal */}
+      <RealBookingModal
+        isOpen={isBookingModalOpen}
+        onClose={() => setIsBookingModalOpen(false)}
+        trip={trip}
+        initialServiceType={bookingModalType}
+        onBookingConfirmed={handleBookingConfirmed}
+      />
     </div>
   );
 }

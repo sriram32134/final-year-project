@@ -10,13 +10,17 @@ import logging
 from typing import List, Optional, Dict, Any
 from backend.models.location import NearbyPlace
 
+from dotenv import load_dotenv
+
+load_dotenv()
 logger = logging.getLogger(__name__)
 
-GEOAPIFY_API_KEY = (
-    os.getenv("GEOAPIFY_API_KEY")
-    or os.getenv("VITE_GEOAPIFY_API_KEY")
-    or ""
-).strip()
+def get_geoapify_key() -> str:
+    return (
+        os.getenv("GEOAPIFY_API_KEY")
+        or os.getenv("VITE_GEOAPIFY_API_KEY")
+        or ""
+    ).strip()
 
 class GeoapifyPlacesProvider:
     @classmethod
@@ -31,7 +35,8 @@ class GeoapifyPlacesProvider:
         places: List[NearbyPlace] = []
 
         # 1. Geoapify Places API v2
-        if GEOAPIFY_API_KEY:
+        api_key = get_geoapify_key()
+        if api_key:
             try:
                 url = "https://api.geoapify.com/v2/places"
                 params = {
@@ -39,7 +44,7 @@ class GeoapifyPlacesProvider:
                     "filter": f"circle:{lng},{lat},{radius_meters}",
                     "bias": f"proximity:{lng},{lat}",
                     "limit": limit,
-                    "apiKey": GEOAPIFY_API_KEY,
+                    "apiKey": api_key,
                 }
 
                 async with httpx.AsyncClient(timeout=6.0) as client:

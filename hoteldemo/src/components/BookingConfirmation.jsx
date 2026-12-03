@@ -37,14 +37,14 @@ export default function BookingConfirmation({ booking, hotel, searchParams, onRe
             </div>
           )}
           <div className="mb-3">
-            <span className="display-4">🎉</span>
+            <span className="display-4">🏨</span>
           </div>
 
-          <h2 className="fw-extrabold text-success mb-2">✓ Demo Hotel Booking Confirmed</h2>
-          <p className="text-muted mb-4">Your demo reservation is recorded for academic presentation and trip execution.</p>
+          <h2 className="fw-extrabold text-warning mb-2">[DEMO] Simulated Hotel Stay Recorded</h2>
+          <p className="text-muted mb-4">Academic demonstration engine only. No real hotel room is booked, and no payment is processed.</p>
 
           <div className="mb-4">
-            <div className="text-uppercase text-muted fs-7 fw-bold mb-1">Booking Reference:</div>
+            <div className="text-uppercase text-muted fs-7 fw-bold mb-1">Simulated Reference (Demo Only):</div>
             <div 
               className="ref-code-box"
               data-testid="hotel-booking-reference"
@@ -56,10 +56,10 @@ export default function BookingConfirmation({ booking, hotel, searchParams, onRe
           <div className="mb-4">
             <span className="text-uppercase text-muted fs-7 fw-bold me-2">Booking Status:</span>
             <span 
-              className="status-badge-confirmed"
+              className="badge bg-warning text-dark px-3 py-2 fw-bold"
               data-testid="hotel-booking-status"
             >
-              DEMO CONFIRMED
+              DEMO / SIMULATED
             </span>
           </div>
 

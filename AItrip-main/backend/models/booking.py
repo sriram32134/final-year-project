@@ -1,14 +1,94 @@
-from typing import Optional
-from pydantic import BaseModel
+"""
+AITrip Booking Data Models.
+Defines real-world flight & hotel offer revalidation, reservation order creation,
+persistence summaries, and supplier status representations.
+"""
+
+from typing import Optional, List, Dict, Any
+from pydantic import BaseModel, Field
 
 
+class OfferRevalidationRequest(BaseModel):
+    offer_id: str
+    service_type: str  # "flight" or "hotel"
+    provider: str
+    expected_price_inr: Optional[float] = None
+
+
+class OfferRevalidationResponse(BaseModel):
+    is_valid: bool
+    offer_id: str
+    service_type: str
+    provider: str
+    current_price_inr: float
+    price_changed: bool = False
+    message: str
+    cancellation_policy: str
+    terms: str
+
+
+class CreateOrderRequest(BaseModel):
+    trip_id: Optional[str] = None
+    service_type: str  # "flight" or "hotel"
+    offer_id: str
+    provider: str
+    customer_name: str = Field(..., min_length=2)
+    customer_email: str = Field(..., min_length=5)
+    customer_phone: Optional[str] = None
+    item_title: str
+    departure_or_checkin: Optional[str] = None
+    arrival_or_checkout: Optional[str] = None
+    passengers_or_guests: int = Field(default=1, ge=1, le=10)
+    total_price_inr: float = Field(..., ge=0)
+    special_requests: Optional[str] = None
+    agreed_terms: bool = True
+    payment_method: Optional[str] = "authorized_checkout"
+
+
+class CreateOrderResponse(BaseModel):
+    success: bool
+    status: str  # "CONFIRMED", "UNRESERVED", "PENDING_APPROVAL", "FAILED"
+    order_id: str
+    provider: str
+    supplier_reference: Optional[str] = None
+    item_title: str
+    total_price_inr: float
+    booking_date: str
+    customer_name: str
+    customer_email: str
+    summary: str
+    redirect_url: Optional[str] = None
+    error: Optional[str] = None
+
+
+class BookingRecordDTO(BaseModel):
+    id: str
+    trip_id: Optional[str] = None
+    service_type: str
+    offer_id: str
+    provider: str
+    supplier_reference: Optional[str] = None
+    status: str
+    customer_name: str
+    customer_email: str
+    customer_phone: Optional[str] = None
+    item_title: str
+    departure_or_checkin: Optional[str] = None
+    arrival_or_checkout: Optional[str] = None
+    passengers_or_guests: int = 1
+    total_price_inr: float
+    currency: str = "INR"
+    created_at: str
+
+
+# Legacy backward compatibility models
 class FlightBookingRequest(BaseModel):
     from_city: str
     to_city: str
     date: str
     passengers: int = 1
-    passenger_name: str = "Demo User"
-    email: str = "demo@example.com"
+    passenger_name: str = "Traveler"
+    email: str = "traveler@example.com"
     phone: str = "9999999999"
 
 
@@ -31,8 +111,8 @@ class HotelBookingRequest(BaseModel):
     checkin_date: str
     checkout_date: str
     guests: int = 1
-    guest_name: str = "Demo User"
-    email: str = "demo@example.com"
+    guest_name: str = "Traveler"
+    email: str = "traveler@example.com"
     phone: str = "9999999999"
 
 
@@ -52,4 +132,3 @@ class HotelBookingResponse(BaseModel):
     price_per_night: Optional[float] = None
     total_price: Optional[float] = None
     error: Optional[str] = None
-

@@ -97,8 +97,8 @@ export const tripService = {
                 mode: target.transportRecommendation?.primaryMode || 'Flight / Express Rail Corridor',
                 transitTime: target.transportRecommendation?.transitTime || '1h 15m direct flight',
                 flight: {
-                  airline: target.transportRecommendation?.provider || 'Flight Demo Website (Playwright Automation)',
-                  flightNumber: target.transportRecommendation?.flightNumber || '6E-532',
+                  airline: target.transportRecommendation?.provider || 'Commercial Flight Corridor',
+                  flightNumber: target.transportRecommendation?.flightNumber || 'AI-Corridor',
                   origin: target.origin?.name || 'Hyderabad',
                   destination: destName,
                   departureAirport: `${target.origin?.name || 'Hyderabad'} Gateway`,
@@ -106,11 +106,13 @@ export const tripService = {
                   departureTime: '06:00',
                   arrivalTime: '07:15',
                   duration: target.transportRecommendation?.transitTime || '1h 15m',
-                  status: target.transportRecommendation?.bookingStatus || 'Confirmed (Automated)',
-                  pnr: target.transportRecommendation?.bookingReference || target.transportRecommendation?.pnr || 'QP-HYDBLR-7499',
-                  seat: '12A (Demo)',
+                  status: target.transportRecommendation?.bookingStatus || 'UNRESERVED',
+                  pnr: target.transportRecommendation?.bookingReference || null,
+                  seat: null,
                   terminal: 'T1',
-                  gate: 'G-12',
+                  gate: null,
+                  portalUrl: target.transportRecommendation?.portalUrl,
+                  redirectLinks: target.transportRecommendation?.redirectLinks || [],
                 },
               },
               hotel: target.hotelRecommendation || {},
@@ -170,8 +172,8 @@ export const tripService = {
                 mode: target.transportRecommendation?.primaryMode || 'Flight / Express Rail Corridor',
                 transitTime: target.transportRecommendation?.transitTime || '1h 15m direct flight',
                 flight: {
-                  airline: target.transportRecommendation?.provider || 'Flight Demo Website (Playwright Automation)',
-                  flightNumber: target.transportRecommendation?.flightNumber || '6E-532',
+                  airline: target.transportRecommendation?.provider || 'Commercial Flight Corridor',
+                  flightNumber: target.transportRecommendation?.flightNumber || 'AI-Corridor',
                   origin: target.origin?.name || 'Hyderabad',
                   destination: destName,
                   departureAirport: `${target.origin?.name || 'Hyderabad'} Gateway`,
@@ -179,11 +181,13 @@ export const tripService = {
                   departureTime: '06:00',
                   arrivalTime: '07:15',
                   duration: target.transportRecommendation?.transitTime || '1h 15m',
-                  status: target.transportRecommendation?.bookingStatus || 'Confirmed (Automated)',
-                  pnr: target.transportRecommendation?.bookingReference || target.transportRecommendation?.pnr || 'QP-HYDBLR-7499',
-                  seat: '12A (Demo)',
+                  status: target.transportRecommendation?.bookingStatus || 'UNRESERVED',
+                  pnr: target.transportRecommendation?.bookingReference || null,
+                  seat: null,
                   terminal: 'T1',
-                  gate: 'G-12',
+                  gate: null,
+                  portalUrl: target.transportRecommendation?.portalUrl,
+                  redirectLinks: target.transportRecommendation?.redirectLinks || [],
                 },
               },
               hotel: target.hotelRecommendation || {},
@@ -353,7 +357,10 @@ export const executionService = {
     days.forEach((day) => {
       const activities = day.activities || [];
       activities.forEach((act) => {
-        const dateStr = (day.date || '2026-10-15').replace(/[-:]/g, '');
+        const today = new Date();
+        today.setDate(today.getDate() + 14);
+        const fallbackIso = today.toISOString().split('T')[0];
+        const dateStr = (day.date || fallbackIso).replace(/[-:]/g, '');
         const [hh, mm] = (act.time || '09:00').split(':');
         const startDT = `${dateStr}T${hh || '09'}${mm || '00'}00`;
         const endHour = (parseInt(hh || '9', 10) + 2).toString().padStart(2, '0');

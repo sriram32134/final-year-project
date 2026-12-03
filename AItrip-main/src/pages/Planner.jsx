@@ -15,8 +15,11 @@ import {
   Plane,
   Hotel,
   AlertTriangle,
+  Wand2,
+  CheckCircle2,
 } from 'lucide-react';
 import { resolveLocation } from '../services/locationResolverService.js';
+import { getDefaultTravelDates, validateTravelDates } from '../utils/dateUtils.js';
 
 export function PlannerPage() {
   const [searchParams] = useSearchParams();
@@ -35,8 +38,10 @@ export function PlannerPage() {
   const [resolvedDest, setResolvedDest] = useState(passedDestItem || null);
   const [isResolving, setIsResolving] = useState(false);
 
-  const [startDate, setStartDate] = useState(searchParams.get('startDate') || '2026-10-10');
-  const [endDate, setEndDate] = useState(searchParams.get('endDate') || '2026-10-14');
+  const defaultDates = getDefaultTravelDates();
+  const [startDate, setStartDate] = useState(searchParams.get('startDate') || defaultDates.startDate);
+  const [endDate, setEndDate] = useState(searchParams.get('endDate') || defaultDates.endDate);
+  const minDate = defaultDates.minDate;
   const [validationError, setValidationError] = useState('');
 
   const [days, setDays] = useState(4);
@@ -47,6 +52,119 @@ export function PlannerPage() {
   const [userPrompt, setUserPrompt] = useState(
     `Plan a memorable journey to ${initialDestQuery} with scenic highlights, cultural landmarks, authentic regional cuisine, and verified boutique stays.`
   );
+  const [extractedNotice, setExtractedNotice] = useState('');
+
+  const parseNaturalLanguagePrompt = (textToParse = userPrompt) => {
+    const text = textToParse || '';
+    if (!text.trim()) return;
+
+    let detectedOrigin = null;
+    let detectedDest = null;
+    let detectedDays = null;
+    let detectedTravelers = null;
+    let detectedTier = null;
+
+    // 1. Detect duration (e.g. "4 days", "4-day", "3-day trip", "a week", "5 days")
+    const daysMatch = text.match(/(\d+)\s*[- ]?(?:day|days|night|nights)/i);
+    if (daysMatch) {
+      const parsedDays = parseInt(daysMatch[1], 10);
+      if (parsedDays >= 1 && parsedDays <= 14) {
+        detectedDays = parsedDays;
+      }
+    } else if (/weekend/i.test(text)) {
+      detectedDays = 3;
+    } else if (/two weeks|fortnight/i.test(text)) {
+      detectedDays = 14;
+    } else if (/week/i.test(text)) {
+      detectedDays = 7;
+    }
+
+    // 2. Detect travelers (e.g. "3 people", "3 travelers", "for 4", "family of 4", "solo", "couple")
+    const travMatch = text.match(/(\d+)\s*(?:people|travelers|passengers|persons|adults|friends)/i);
+    if (travMatch) {
+      detectedTravelers = parseInt(travMatch[1], 10);
+    } else if (/solo/i.test(text)) {
+      detectedTravelers = 1;
+    } else if (/couple|partner|with my wife|with my husband/i.test(text)) {
+      detectedTravelers = 2;
+    } else {
+      const forMatch = text.match(/for\s+(\d+)(?!\s*day|\s*night|\s*₹|\s*\$)/i);
+      if (forMatch) {
+        detectedTravelers = parseInt(forMatch[1], 10);
+      }
+    }
+
+    // 3. Detect origin (e.g. "from Hyderabad", "departing Mumbai")
+    const originMatch = text.match(/(?:from|departing|departing from|leaving from|out of)\s+([A-Za-z\s]+?)(?=\s+(?:to|for|with|in|under|on)|$|,|\.)/i);
+    if (originMatch && originMatch[1]) {
+      const o = originMatch[1].trim();
+      if (o.length > 2 && !['a', 'the', 'my', 'our'].includes(o.toLowerCase())) {
+        detectedOrigin = o;
+      }
+    }
+
+    // 4. Detect destination (e.g. "to Goa", "trip to Paris", "explore Araku Valley", "Goa trip")
+    const destMatch = text.match(/(?:to|visit|visiting|explore|exploring)\s+([A-Za-z\s]+?)(?=\s+(?:from|for|with|under|in \d|on)|$|,|\.)/i);
+    if (destMatch && destMatch[1]) {
+      const d = destMatch[1].trim();
+      if (d.length > 2 && !['a', 'the', 'my', 'our'].includes(d.toLowerCase())) {
+        detectedDest = d;
+      }
+    } else {
+      const tripMatch = text.match(/([A-Za-z\s]+?)\s+(?:trip|vacation|getaway|expedition|tour)/i);
+      if (tripMatch && tripMatch[1]) {
+        const d = tripMatch[1].trim().replace(/^(plan|a|an|the|\d+[- ]day)\s+/i, '');
+        if (d.length > 2 && !['road', 'weekend', 'summer', 'family', 'budget'].includes(d.toLowerCase())) {
+          detectedDest = d;
+        }
+      }
+    }
+
+    // 5. Detect budget tier
+    if (/luxury|5-star|premium|heritage/i.test(text)) {
+      detectedTier = 'Ultra Luxury Heritage';
+    } else if (/budget|backpacker|hostel|cheap|affordable|under ₹?1[0-5],?000/i.test(text)) {
+      detectedTier = 'Backpacker / Value';
+    } else if (/comfort|boutique/i.test(text)) {
+      detectedTier = 'Comfort (Curated Boutique)';
+    }
+
+    const applied = [];
+    if (detectedOrigin) {
+      setOrigin(detectedOrigin);
+      applied.push(`Origin: ${detectedOrigin}`);
+    }
+    if (detectedDest) {
+      setDestinationInput(detectedDest);
+      setIsResolving(true);
+      resolveLocation(detectedDest)
+        .then((res) => {
+          if (res) setResolvedDest(res);
+        })
+        .finally(() => setIsResolving(false));
+      applied.push(`Destination: ${detectedDest}`);
+    }
+    if (detectedDays) {
+      setDays(detectedDays);
+      applied.push(`Duration: ${detectedDays} Days`);
+    }
+    if (detectedTravelers) {
+      setTravelers(detectedTravelers);
+      applied.push(`Travelers: ${detectedTravelers}`);
+    }
+    if (detectedTier) {
+      setBudgetTier(detectedTier);
+      applied.push(`Tier: ${detectedTier}`);
+    }
+
+    if (applied.length > 0) {
+      setExtractedNotice(`Auto-Detected: ${applied.join(' • ')}`);
+      setTimeout(() => setExtractedNotice(''), 7000);
+    } else {
+      setExtractedNotice('No new parameters detected; current fields kept.');
+      setTimeout(() => setExtractedNotice(''), 4000);
+    }
+  };
 
   // Review 1 Scope Agents
   const review1Agents = [
@@ -149,13 +267,10 @@ export function PlannerPage() {
       return;
     }
 
-    if (startDate && endDate) {
-      const s = new Date(startDate);
-      const eDate = new Date(endDate);
-      if (eDate < s) {
-        setValidationError('Return date must be on or after departure date.');
-        return;
-      }
+    const dateVal = validateTravelDates(startDate, endDate);
+    if (!dateVal.valid) {
+      setValidationError(dateVal.error);
+      return;
     }
 
     // Geocoding validation
@@ -295,18 +410,35 @@ export function PlannerPage() {
           >
             {/* Main Conversational Input */}
             <div className="space-y-2">
-              <label className="text-xs font-bold tracking-widest text-cyan-400 uppercase font-mono flex items-center gap-2">
-                <MessageSquare className="w-4 h-4" />
-                <span>DESCRIBE YOUR IDEAL TRIP VISION</span>
-              </label>
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-bold tracking-widest text-cyan-400 uppercase font-mono flex items-center gap-2">
+                  <MessageSquare className="w-4 h-4" />
+                  <span>DESCRIBE YOUR IDEAL TRIP VISION</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => parseNaturalLanguagePrompt(userPrompt)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-500/25 hover:border-cyan-300 text-[11px] font-mono font-bold transition-all cursor-pointer shadow-sm"
+                  title="Extract destination, origin, duration, and traveler count from your prompt"
+                >
+                  <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Auto-Detect Parameters</span>
+                </button>
+              </div>
               <textarea
                 rows={3}
                 value={userPrompt}
                 onChange={(e) => setUserPrompt(e.target.value)}
-                placeholder="e.g. Plan a 4-day trip with scenic views, authentic food markets, and comfortable stays..."
+                placeholder="e.g. Plan a 4-day Goa trip from Hyderabad for 3 people under ₹25,000..."
                 className="w-full bg-space-950/80 border border-white/15 rounded-2xl p-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-400 font-sans shadow-inner leading-relaxed"
                 required
               />
+              {extractedNotice && (
+                <div className="p-2.5 rounded-xl bg-cyan-950/60 border border-cyan-400/30 text-cyan-200 text-xs font-mono flex items-center gap-2 animate-fadeIn">
+                  <CheckCircle2 className="w-4 h-4 text-cyan-400 shrink-0" />
+                  <span>{extractedNotice}</span>
+                </div>
+              )}
             </div>
 
             {/* Grid of Key Parameters */}
@@ -370,10 +502,15 @@ export function PlannerPage() {
                   onChange={(e) => setDays(Number(e.target.value))}
                   className="w-full bg-space-950 border border-white/15 rounded-xl px-4 py-3 text-sm text-white font-sans focus:outline-none focus:border-cyan-400 cursor-pointer"
                 >
+                  <option value={1}>1 Day (Express Layover)</option>
+                  <option value={2}>2 Days (Quick Getaway)</option>
                   <option value={3}>3 Days (Weekend Escape)</option>
                   <option value={4}>4 Days (Standard Trip)</option>
                   <option value={5}>5 Days (Extended Tour)</option>
+                  <option value={6}>6 Days (Deep Immersion)</option>
                   <option value={7}>7 Days (Full Week)</option>
+                  <option value={10}>10 Days (Grand Odyssey)</option>
+                  <option value={14}>14 Days (Two Weeks)</option>
                 </select>
               </div>
 
@@ -390,8 +527,11 @@ export function PlannerPage() {
                 >
                   <option value={1}>1 Solo Explorer</option>
                   <option value={2}>2 Couple / Travel Partners</option>
+                  <option value={3}>3 Travelers (Small Group)</option>
                   <option value={4}>4 Family / Small Group</option>
+                  <option value={5}>5 Travelers (Group)</option>
                   <option value={6}>6 Friends Expedition</option>
+                  <option value={8}>8 Large Group</option>
                 </select>
               </div>
 
@@ -437,6 +577,7 @@ export function PlannerPage() {
                 </label>
                 <input
                   type="date"
+                  min={minDate}
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
                   className="w-full bg-space-950 border border-white/15 rounded-xl px-4 py-3 text-sm text-white font-sans focus:outline-none focus:border-cyan-400"
@@ -452,6 +593,7 @@ export function PlannerPage() {
                 </label>
                 <input
                   type="date"
+                  min={startDate || minDate}
                   value={endDate}
                   onChange={(e) => setEndDate(e.target.value)}
                   className="w-full bg-space-950 border border-white/15 rounded-xl px-4 py-3 text-sm text-white font-sans focus:outline-none focus:border-cyan-400"

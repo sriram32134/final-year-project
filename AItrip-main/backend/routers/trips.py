@@ -239,21 +239,23 @@ def _convert_db_trip_to_response(db_trip: Trip, db) -> TripPlanResponse:
         if ev.agent_name == "TransportAgent" and ev.details_json:
             try:
                 details = json.loads(ev.details_json) if isinstance(ev.details_json, str) else ev.details_json
-                if isinstance(details, dict) and "pnr" in details:
+                if isinstance(details, dict):
                     transport_rec = {
                         "origin": db_trip.origin_name,
                         "destination": dest_name,
-                        "primaryMode": f"Scheduled Commercial Flight ({details.get('flightNumber', '6E-532')})",
-                        "provider": "Flight Demo Website (Playwright Automation)",
-                        "isAutomatedBooking": True,
-                        "bookingReference": details.get("pnr"),
-                        "bookingStatus": details.get("status", "confirmed"),
-                        "flightNumber": details.get("flightNumber"),
+                        "primaryMode": f"Scheduled Commercial Flight ({details.get('flightNumber', 'AI-Corridor')})",
+                        "provider": "External Search Engine (Google Flights / MakeMyTrip)",
+                        "isAutomatedBooking": False,
+                        "bookingReference": None,
+                        "bookingStatus": details.get("status", "UNRESERVED"),
+                        "dataQuality": details.get("dataQuality", "ESTIMATED"),
+                        "flightNumber": details.get("flightNumber", "AI-Corridor"),
                         "transitTime": f"{details.get('duration', '2h 15m')} flight",
                         "duration": details.get("duration", "2h 15m"),
-                        "aircraft": details.get("aircraft", "Boeing 787-9 Dreamliner"),
+                        "aircraft": details.get("aircraft", "Airbus A320neo"),
                         "distanceKm": details.get("distanceKm", 1200),
-                        "portalUrl": details.get("portalUrl", "http://localhost:5174")
+                        "portalUrl": details.get("portalUrl", "https://www.google.com/travel/flights"),
+                        "disclaimer": "Corridor estimates calculated from route distance. Bookings are completed directly on external travel provider websites.",
                     }
             except Exception:
                 pass

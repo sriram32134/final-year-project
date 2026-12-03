@@ -2,6 +2,7 @@ import os
 import logging
 import httpx
 import asyncio
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional
 from backend.services.browser_service import BrowserService
 from backend.models.booking import FlightBookingRequest, FlightBookingResponse
@@ -121,7 +122,8 @@ class FlightBookingAgent:
 
                 # Departure Date
                 date_sel = '[data-testid="departure-date"]' if await page.query_selector('[data-testid="departure-date"]') else '[data-testid="date-input"]'
-                await page.fill(date_sel, req.date or "2026-10-10")
+                dep_fallback = (datetime.now(timezone.utc) + timedelta(days=14)).strftime("%Y-%m-%d")
+                await page.fill(date_sel, req.date or dep_fallback)
 
                 # Passengers
                 pass_el = await page.query_selector('[data-testid="passengers-input"]')

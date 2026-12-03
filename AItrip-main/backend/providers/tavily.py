@@ -9,9 +9,13 @@ import httpx
 import logging
 from typing import Dict, Any, List
 
+from dotenv import load_dotenv
+
+load_dotenv()
 logger = logging.getLogger(__name__)
 
-TAVILY_API_KEY = os.getenv("TAVILY_API_KEY", "").strip()
+def get_tavily_key() -> str:
+    return os.getenv("TAVILY_API_KEY", "").strip()
 
 class TavilyResearchProvider:
     @classmethod
@@ -22,11 +26,12 @@ class TavilyResearchProvider:
         query = f"top travel highlights culture local food hidden gems {destination} {country} {pref_str}"
 
         results_data = []
-        if TAVILY_API_KEY:
+        api_key = get_tavily_key()
+        if api_key:
             try:
                 url = "https://api.tavily.com/search"
                 payload = {
-                    "api_key": TAVILY_API_KEY,
+                    "api_key": api_key,
                     "query": query,
                     "search_depth": "basic",
                     "max_results": 3,

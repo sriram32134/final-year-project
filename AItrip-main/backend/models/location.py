@@ -101,6 +101,7 @@ class ItineraryWaypoint(BaseModel):
 class DayItinerary(BaseModel):
     day: int
     title: str
+    date: Optional[str] = None
     theme: Optional[str] = None
     morning: Optional[str] = None
     afternoon: Optional[str] = None
@@ -126,7 +127,9 @@ class TripPlanResponse(BaseModel):
     estimatedBudget: Dict[str, Any]
     weatherOverview: Dict[str, Any]
     transportRecommendation: Dict[str, Any]
+    flightOffers: List[Dict[str, Any]] = Field(default_factory=list)
     hotelRecommendation: Dict[str, Any]
+    hotelOffers: List[Dict[str, Any]] = Field(default_factory=list)
     safetyAdvisories: Dict[str, Any]
     packingChecklist: List[Dict[str, Any]] = Field(default_factory=list)
     itinerary: List[DayItinerary]
