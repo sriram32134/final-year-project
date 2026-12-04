@@ -9,9 +9,13 @@ class NearbyPlace(BaseModel):
     latitude: float
     longitude: float
     distanceKm: Optional[float] = None
-    rating: Optional[float] = 4.8
+    rating: Optional[float] = None
+    address: Optional[str] = None
+    website: Optional[str] = None
+    openingHours: Optional[str] = None
     description: Optional[str] = None
     image: Optional[str] = None
+    sourceMetadata: Optional[Dict[str, Any]] = None
 
 class NormalizedLocation(BaseModel):
     id: str
@@ -82,6 +86,7 @@ class TripPlanRequest(BaseModel):
     travelStyle: Optional[str] = "Bespoke Cultural & Scenic Discovery"
     pace: Optional[str] = "Moderate (Balanced Exploration)"
     preferences: List[str] = Field(default_factory=lambda: ["nature", "relaxed", "culture", "culinary"])
+    travelerProfiles: List[Dict[str, Any]] = Field(default_factory=list)
     userPrompt: Optional[str] = None
 
 class ItineraryWaypoint(BaseModel):
@@ -121,6 +126,8 @@ class TripPlanResponse(BaseModel):
     status: Literal["completed", "in_progress", "failed"] = "completed"
     origin: TripOrigin
     destination: TripDestination
+    startDate: Optional[str] = None
+    endDate: Optional[str] = None
     summary: str
     durationDays: int
     travelers: int
@@ -128,6 +135,7 @@ class TripPlanResponse(BaseModel):
     weatherOverview: Dict[str, Any]
     transportRecommendation: Dict[str, Any]
     flightOffers: List[Dict[str, Any]] = Field(default_factory=list)
+    alternativeTransport: List[Dict[str, Any]] = Field(default_factory=list)
     hotelRecommendation: Dict[str, Any]
     hotelOffers: List[Dict[str, Any]] = Field(default_factory=list)
     safetyAdvisories: Dict[str, Any]
@@ -136,6 +144,11 @@ class TripPlanResponse(BaseModel):
     agentEvents: List[AgentTelemetryEvent] = Field(default_factory=list)
     conflictsDetected: List[Dict[str, Any]] = Field(default_factory=list)
     optimizationsApplied: List[str] = Field(default_factory=list)
+    routeMetrics: Optional[Dict[str, Any]] = None
+    monitoringStatus: Optional[Dict[str, Any]] = None
+    groupBalance: Optional[Dict[str, Any]] = None
+    providerAvailability: Optional[Dict[str, Any]] = None
+    replanHistory: List[Dict[str, Any]] = Field(default_factory=list)
     created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
 
 class TripReplanRequest(BaseModel):

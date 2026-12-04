@@ -68,71 +68,117 @@ export const destinationService = {
 // ==========================================
 // Trip Service
 // ==========================================
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+
+function _mapRemoteTripToClient(target, fallbackId = null) {
+  const destName = target.destination?.name || 'Destination';
+  const destCountry = target.destination?.country || 'Global';
+  const tr = target.transportRecommendation || {};
+  const hr = target.hotelRecommendation || {};
+  return {
+    id: target.tripId || fallbackId,
+    title: `${destName} Multi-Agent Expedition`,
+    origin: target.origin?.name || tr.origin || 'Hyderabad',
+    destinationName: `${destName}, ${destCountry}`,
+    coverImage:
+      target.destination?.image ||
+      'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=1600&q=80',
+    startDate: target.startDate || tr.departureDate,
+    endDate: target.endDate || tr.returnDate,
+    durationDays: target.durationDays || 4,
+    travelers: target.travelers || 2,
+    tripStyle: 'Bespoke Curated Travel',
+    status: target.status || 'completed',
+    summary: target.summary || `Autonomous itinerary exploring ${destName}.`,
+    budget: {
+      total: target.estimatedBudget?.userBudget || target.estimatedBudget?.totalEstimated || 30000,
+      totalEstimated: target.estimatedBudget?.totalEstimated || 0,
+      confirmedCostTotal: target.estimatedBudget?.confirmed_cost_total ?? 0,
+      estimatedCostTotal: target.estimatedBudget?.estimated_cost_total ?? 0,
+      unknownCostCategories: target.estimatedBudget?.unknown_cost_categories || [],
+      remainingBudget: target.estimatedBudget?.remaining_budget ?? 0,
+      budgetConfidence: target.estimatedBudget?.budget_confidence || 'PARTIAL',
+      alternatives: target.estimatedBudget?.alternatives || [],
+      breakdown: target.estimatedBudget || {},
+    },
+    weather: target.weatherOverview || {},
+    transport: {
+      mode: tr.primaryMode || 'Flight / Air Corridor',
+      transitTime: tr.transitTime || tr.duration || 'Unavailable',
+      alternativeTransport: target.alternativeTransport || [],
+      flight: {
+        airline: tr.airline || tr.provider || 'External Flight Search',
+        flightNumber: tr.flightNumber || 'UNAVAILABLE',
+        origin: target.origin?.name || tr.origin || 'Hyderabad',
+        destination: destName,
+        departureDate: target.startDate || tr.departureDate,
+        departureAirport: tr.departureAirport || `${target.origin?.name || 'Hyderabad'} Gateway`,
+        arrivalAirport: tr.arrivalAirport || `${destName} Terminal`,
+        departureTime: tr.departureTime || 'Unavailable',
+        arrivalTime: tr.arrivalTime || 'Unavailable',
+        duration: tr.duration || tr.transitTime || 'Unavailable',
+        aircraft: tr.aircraft,
+        stops: tr.stops ?? 0,
+        layovers: tr.layovers || [],
+        segments: tr.segments || [],
+        emissionsKg: tr.emissionsKg || null,
+        selectionReason: tr.selectionReason || null,
+        retrievedAt: tr.retrievedAt || null,
+        status: tr.bookingStatus || 'EXTERNAL_CHECKOUT',
+        bookingReference: tr.bookingReference || null,
+        bookingMode: tr.bookingMode || 'external_checkout',
+        pnr: tr.bookingReference || null,
+        isLiveApi: Boolean(tr.isLiveApi),
+        dataQuality: tr.dataQuality || 'UNAVAILABLE_EXTERNAL_SEARCH',
+        unavailableReason: tr.unavailableReason,
+        pricePerPerson: tr.estimatedCostPerPerson ?? 0,
+        estimatedCostPerPerson: tr.estimatedCostPerPerson ?? 0,
+        totalFlightPriceINR: tr.totalFlightPriceINR ?? 0,
+        portalUrl: tr.portalUrl,
+        bookingRedirects: tr.bookingRedirects || [],
+        flightOffers: target.flightOffers || [],
+      },
+    },
+    hotel: {
+      ...hr,
+      hotelOffers: target.hotelOffers || hr.hotelOffers || [],
+    },
+    days: target.itinerary || [],
+    packingList: target.packingChecklist || [],
+    emergencyContacts: Array.isArray(target.safetyAdvisories?.emergencyContacts)
+      ? target.safetyAdvisories.emergencyContacts
+      : [
+          { role: 'Police Emergency', number: target.safetyAdvisories?.emergencyContacts?.police || '112 / 100' },
+          { role: 'Medical & Ambulance', number: target.safetyAdvisories?.emergencyContacts?.ambulance || '108 / 102' },
+          { role: 'National Tourist Helpline', number: target.safetyAdvisories?.emergencyContacts?.touristHelpline || '1363' },
+        ],
+    agentEvents: target.agentEvents || [],
+    conflictsDetected: target.conflictsDetected || [],
+    optimizationsApplied: target.optimizationsApplied || [],
+    routeMetrics: target.routeMetrics || null,
+    monitoringStatus: target.monitoringStatus || null,
+    groupBalance: target.groupBalance || null,
+    providerAvailability: target.providerAvailability || null,
+    replanHistory: target.replanHistory || [],
+  };
+}
+
 export const tripService = {
   async getAllTrips() {
     try {
-      const res = await fetch('http://127.0.0.1:8000/api/trips');
+      const res = await fetch(`${BACKEND_URL}/api/trips`);
       if (res.ok) {
         const remoteList = await res.json();
         if (Array.isArray(remoteList) && remoteList.length > 0) {
-          const mappedRemote = remoteList.map((target) => {
-            const destName = target.destination?.name || 'Destination';
-            const destCountry = target.destination?.country || 'Global';
-            return {
-              id: target.tripId,
-              title: `${destName} Multi-Agent Expedition`,
-              destinationName: `${destName}, ${destCountry}`,
-              coverImage: target.destination?.image || 'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=1600&q=80',
-              durationDays: target.durationDays || 4,
-              travelers: target.travelers || 2,
-              tripStyle: 'Bespoke Curated Travel',
-              status: 'Confirmed',
-              summary: target.summary || `Autonomous itinerary exploring ${destName}.`,
-              budget: {
-                total: target.estimatedBudget?.totalEstimated || 30000,
-                breakdown: target.estimatedBudget || {},
-              },
-              weather: target.weatherOverview || {},
-              transport: {
-                mode: target.transportRecommendation?.primaryMode || 'Flight / Express Rail Corridor',
-                transitTime: target.transportRecommendation?.transitTime || '1h 15m direct flight',
-                flight: {
-                  airline: target.transportRecommendation?.provider || 'Commercial Flight Corridor',
-                  flightNumber: target.transportRecommendation?.flightNumber || 'AI-Corridor',
-                  origin: target.origin?.name || 'Hyderabad',
-                  destination: destName,
-                  departureAirport: `${target.origin?.name || 'Hyderabad'} Gateway`,
-                  arrivalAirport: `${destName} Terminal`,
-                  departureTime: '06:00',
-                  arrivalTime: '07:15',
-                  duration: target.transportRecommendation?.transitTime || '1h 15m',
-                  status: target.transportRecommendation?.bookingStatus || 'UNRESERVED',
-                  pnr: target.transportRecommendation?.bookingReference || null,
-                  seat: null,
-                  terminal: 'T1',
-                  gate: null,
-                  portalUrl: target.transportRecommendation?.portalUrl,
-                  redirectLinks: target.transportRecommendation?.redirectLinks || [],
-                },
-              },
-              hotel: target.hotelRecommendation || {},
-              days: target.itinerary || [],
-              agentEvents: target.agentEvents || [],
-            };
-          });
-
+          const mappedRemote = remoteList.map((target) => _mapRemoteTripToClient(target));
           const localIds = new Set(trips.map((t) => t.id));
           const combined = [...trips, ...mappedRemote.filter((t) => !localIds.has(t.id))];
-          
-          // Strict deduplication by ID and destination key
           const seenIds = new Set();
-          const dedupedTrips = [];
-          for (const t of combined) {
-            if (!t || !t.id || seenIds.has(t.id)) continue;
+          return combined.filter((t) => {
+            if (!t || !t.id || seenIds.has(t.id)) return false;
             seenIds.add(t.id);
-            dedupedTrips.push(t);
-          }
-          return dedupedTrips;
+            return true;
+          });
         }
       }
     } catch (e) {
@@ -146,54 +192,12 @@ export const tripService = {
     let trip = trips.find((t) => t.id === id);
     if (!trip) {
       try {
-        const res = await fetch(`http://127.0.0.1:8000/api/trips/${id}`);
+        const res = await fetch(`${BACKEND_URL}/api/trips/${id}`);
         if (res.ok) {
           const remote = await res.json();
           const target = remote.trip || (remote.tripId ? remote : null);
           if (target) {
-            const destName = target.destination?.name || 'Destination';
-            const destCountry = target.destination?.country || 'Global';
-            trip = {
-              id: target.tripId || id,
-              title: `${destName} Multi-Agent Expedition`,
-              destinationName: `${destName}, ${destCountry}`,
-              coverImage: target.destination?.image || 'https://images.unsplash.com/photo-1512343879784-a960bf40e7f2?auto=format&fit=crop&w=1600&q=80',
-              durationDays: target.durationDays || 4,
-              travelers: target.travelers || 2,
-              tripStyle: 'Bespoke Curated Travel',
-              status: 'Confirmed',
-              summary: target.summary || `Autonomous itinerary exploring ${destName}.`,
-              budget: {
-                total: target.estimatedBudget?.totalEstimated || 30000,
-                breakdown: target.estimatedBudget || {},
-              },
-              weather: target.weatherOverview || {},
-              transport: {
-                mode: target.transportRecommendation?.primaryMode || 'Flight / Express Rail Corridor',
-                transitTime: target.transportRecommendation?.transitTime || '1h 15m direct flight',
-                flight: {
-                  airline: target.transportRecommendation?.provider || 'Commercial Flight Corridor',
-                  flightNumber: target.transportRecommendation?.flightNumber || 'AI-Corridor',
-                  origin: target.origin?.name || 'Hyderabad',
-                  destination: destName,
-                  departureAirport: `${target.origin?.name || 'Hyderabad'} Gateway`,
-                  arrivalAirport: `${destName} Terminal`,
-                  departureTime: '06:00',
-                  arrivalTime: '07:15',
-                  duration: target.transportRecommendation?.transitTime || '1h 15m',
-                  status: target.transportRecommendation?.bookingStatus || 'UNRESERVED',
-                  pnr: target.transportRecommendation?.bookingReference || null,
-                  seat: null,
-                  terminal: 'T1',
-                  gate: null,
-                  portalUrl: target.transportRecommendation?.portalUrl,
-                  redirectLinks: target.transportRecommendation?.redirectLinks || [],
-                },
-              },
-              hotel: target.hotelRecommendation || {},
-              days: target.itinerary || [],
-              agentEvents: target.agentEvents || [],
-            };
+            trip = _mapRemoteTripToClient(target, id);
             trips.unshift(trip);
             persistTrips(trips);
           }
@@ -326,22 +330,70 @@ export const notificationService = {
 };
 
 // ==========================================
-// Memory Service
+// Memory Service (Synced with SQLAlchemy DB via /api/preferences)
 // ==========================================
 export const memoryService = {
   async getMemory() {
-    return Promise.resolve({ ...travelerMemory });
+    try {
+      const res = await fetch(`${BACKEND_URL}/api/preferences`);
+      if (res.ok) {
+        const dbPrefs = await res.json();
+        travelerMemory = {
+          ...travelerMemory,
+          preferences: {
+            ...travelerMemory.preferences,
+            dietaryRestrictions: dbPrefs.dietary || travelerMemory.preferences.dietaryRestrictions,
+            transitStyle: dbPrefs.transitPreference || travelerMemory.preferences.transitStyle,
+            preferredBudget: dbPrefs.budgetRange || 35000,
+            favoriteStyles: dbPrefs.favoriteStyles || [],
+            hotelTier: dbPrefs.hotelTier || 'Comfort (Curated Boutique)',
+            travelPace: dbPrefs.pace || travelerMemory.preferences.travelPace,
+            persistedInDb: dbPrefs.persistedInDb !== false,
+          },
+        };
+      }
+    } catch (e) {
+      console.warn('Backend preferences unavailable, using local profile:', e);
+    }
+    return { ...travelerMemory };
   },
 
   async updatePreferences(updates) {
+    const mergedPrefs = {
+      ...travelerMemory.preferences,
+      ...updates,
+    };
+    try {
+      await fetch(`${BACKEND_URL}/api/preferences`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dietary: mergedPrefs.dietaryRestrictions || ['Vegetarian / Plant-Forward'],
+          transitPreference: mergedPrefs.transitStyle || 'Express Rail & Commercial Flight',
+          budgetRange: Number(mergedPrefs.preferredBudget || 35000),
+          favoriteStyles: mergedPrefs.favoriteStyles || ['Nature & Scenic', 'Heritage'],
+          hotelTier: mergedPrefs.hotelTier || 'Comfort (Curated Boutique)',
+          pace: mergedPrefs.travelPace || 'Moderate (Balanced Exploration)',
+        }),
+      });
+    } catch (e) {
+      console.warn('Unable to sync preferences to backend DB:', e);
+    }
     travelerMemory = {
       ...travelerMemory,
-      preferences: {
-        ...travelerMemory.preferences,
-        ...updates,
-      },
+      preferences: mergedPrefs,
     };
-    return Promise.resolve({ ...travelerMemory });
+    return { ...travelerMemory };
+  },
+
+  async deletePreferences() {
+    try {
+      await fetch(`${BACKEND_URL}/api/preferences`, { method: 'DELETE' });
+    } catch (e) {
+      console.warn('Unable to delete preferences on backend DB:', e);
+    }
+    travelerMemory = { ...TRAVELER_MEMORY };
+    return { ...travelerMemory };
   },
 };
 

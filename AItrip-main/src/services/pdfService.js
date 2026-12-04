@@ -44,7 +44,7 @@ export const pdfService = {
         doc.setFont('helvetica', 'normal');
         doc.setTextColor(140, 150, 165);
         const headerDest = cleanText(trip.destinationName || 'Trip Plan');
-        doc.text(`AITrip Itinerary  |  ${headerDest}  |  Official Confirmation`, margin, 12);
+        doc.text(`AITrip Itinerary  |  ${headerDest}  |  Travel Plan Summary`, margin, 12);
         doc.setDrawColor(220, 225, 235);
         doc.setLineWidth(0.3);
         doc.line(margin, 14, pageWidth - margin, 14);
@@ -87,7 +87,7 @@ export const pdfService = {
     const datesText = `${cleanText(trip.startDate || fallbackStart.toISOString().split('T')[0])} to ${cleanText(trip.endDate || fallbackEnd.toISOString().split('T')[0])}`;
     const durationText = `${trip.durationDays || trip.days?.length || 4} Days`;
     const travelersText = `${trip.travelers || 2} Travelers`;
-    doc.text(`${datesText}   |   ${durationText}   |   ${travelersText}   |   AI Autonomous Confirmation`, margin, 32);
+    doc.text(`${datesText}   |   ${durationText}   |   ${travelersText}   |   AI Travel Plan Summary`, margin, 32);
 
     y = 49;
 
@@ -156,14 +156,16 @@ export const pdfService = {
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'normal');
       doc.setTextColor(100, 116, 139);
-      doc.text(`${cleanText(flight.origin || 'Origin')} (${flight.departureTime || '06:30'})`, margin + 4, y + 20);
-      doc.text(`${cleanText(flight.destination || 'Destination')} (${flight.arrivalTime || '18:45'})`, margin + 65, y + 20);
+      doc.text(`${cleanText(flight.origin || 'Origin')} (${flight.departureTime || 'Check Schedule'})`, margin + 4, y + 20);
+      doc.text(`${cleanText(flight.destination || 'Destination')} (${flight.arrivalTime || 'Check Schedule'})`, margin + 65, y + 20);
 
       // Flight Specs bar
       doc.setFontSize(7.5);
       doc.setFont('helvetica', 'bold');
       doc.setTextColor(51, 65, 85);
-      const flightMeta = `Duration: ${flight.duration || '2h 15m'}   |   Aircraft: ${cleanText(flight.aircraft || 'Commercial Jet')}   |   Seat: ${flight.seat || '12A'}   |   Terminal: ${flight.terminal || 'T1'}`;
+      const seatPart = flight.seat ? `   |   Seat: ${cleanText(flight.seat)}` : '';
+      const termPart = flight.terminal ? `   |   Terminal: ${cleanText(flight.terminal)}` : '';
+      const flightMeta = `Duration: ${cleanText(flight.duration || 'Check Airline')}   |   Aircraft: ${cleanText(flight.aircraft || 'Check Carrier')}${seatPart}${termPart}`;
       const metaLines = doc.splitTextToSize(flightMeta, contentWidth - 8);
       doc.text(metaLines[0], margin + 4, y + 27);
 
@@ -204,12 +206,13 @@ export const pdfService = {
       doc.text(addressLines[0], margin + 4, y + 12);
 
       // Room & Policies
-      doc.text(`Room: ${cleanText(hotel.roomType || 'Deluxe Suite')}   |   Check-in: 14:00   |   Check-out: 11:00`, margin + 4, y + 17);
+      const policyPart = hotel.cancellationPolicy ? `   |   ${cleanText(hotel.cancellationPolicy)}` : '';
+      doc.text(`Room: ${cleanText(hotel.roomType || 'Verify room category')}${policyPart}`, margin + 4, y + 17);
 
       // Amenities
-      const amenitiesStr = Array.isArray(hotel.amenities)
+      const amenitiesStr = Array.isArray(hotel.amenities) && hotel.amenities.length > 0
         ? hotel.amenities.slice(0, 4).map(cleanText).join('  |  ')
-        : 'Wi-Fi Included  |  Breakfast Included';
+        : 'Check property listing for amenities';
       doc.setTextColor(71, 85, 105);
       const amenLines = doc.splitTextToSize(`Amenities: ${amenitiesStr}`, contentWidth - 8);
       doc.text(amenLines[0], margin + 4, y + 23);
@@ -255,7 +258,7 @@ export const pdfService = {
 
         const locStr = cleanText(act.location || 'Local Landmark');
         const durStr = cleanText(act.duration || '2 hours');
-        const costVal = act.cost ? `Est. Cost: INR ${act.cost}` : 'Complimentary';
+        const costVal = act.cost > 0 ? `Est. Cost: INR ${act.cost}` : 'Verify local entry fee';
         const metaFull = `${locStr}   |   Duration: ${durStr}   |   ${costVal}`;
         const metaLines = doc.splitTextToSize(metaFull, contentWidth - 10);
 

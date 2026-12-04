@@ -5,6 +5,7 @@ import { Brain, Sparkles, CheckCircle, Sliders, Globe, Compass, ShieldCheck, Hea
 export function MemoryPage() {
   const [memory, setMemory] = useState(null);
   const [savedSuccess, setSavedSuccess] = useState(false);
+  const [deletedNotice, setDeletedNotice] = useState(false);
 
   useEffect(() => {
     memoryService.getMemory().then(setMemory);
@@ -14,11 +15,18 @@ export function MemoryPage() {
 
   const { profile, preferences, aiLearnedInsights, stats } = memory;
 
-  const handleUpdatePace = async (newPace) => {
-    const updated = await memoryService.updatePreferences({ travelPace: newPace });
+  const handleUpdatePref = async (patch) => {
+    const updated = await memoryService.updatePreferences(patch);
     setMemory(updated);
     setSavedSuccess(true);
-    setTimeout(() => setSavedSuccess(false), 2000);
+    setTimeout(() => setSavedSuccess(false), 2500);
+  };
+
+  const handleResetPrefs = async () => {
+    const updated = await memoryService.deletePreferences();
+    setMemory(updated);
+    setDeletedNotice(true);
+    setTimeout(() => setDeletedNotice(false), 2500);
   };
 
   return (
@@ -128,52 +136,94 @@ export function MemoryPage() {
 
         {/* Preferences Calibration Card */}
         <div className="p-6 sm:p-8 rounded-3xl bg-space-900/60 border border-white/10 space-y-6">
-          <div className="flex items-center justify-between">
-            <h3 className="text-lg font-black text-white uppercase font-sans">
-              CORE PREFERENCES & DIETARY RULES
-            </h3>
-            {savedSuccess && (
-              <span className="text-xs text-emerald-400 font-mono flex items-center gap-1">
-                <CheckCircle className="w-3.5 h-3.5" /> SAVED
-              </span>
-            )}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-lg font-black text-white uppercase font-sans">
+                CORE PREFERENCES & DIETARY RULES (DB PERSISTED)
+              </h3>
+              <p className="text-xs text-slate-400 font-sans">
+                Changes are saved directly to SQLAlchemy `user_preferences` and automatically read by MemoryAgent on every new trip.
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              {savedSuccess && (
+                <span className="text-xs text-emerald-400 font-mono flex items-center gap-1">
+                  <CheckCircle className="w-3.5 h-3.5" /> SAVED TO DB
+                </span>
+              )}
+              {deletedNotice && (
+                <span className="text-xs text-amber-300 font-mono">PREFERENCES RESET</span>
+              )}
+              <button
+                onClick={handleResetPrefs}
+                className="px-3.5 py-1.5 rounded-full bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-300 text-xs font-mono uppercase cursor-pointer"
+              >
+                Delete Saved Memory
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 text-xs">
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
-              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">
-                PREFERRED LODGING ARCHITECTURE
-              </div>
-              <div className="text-slate-200 font-semibold">
-                {preferences.lodgingPreferences.join(' • ')}
-              </div>
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-2">
+              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">HOTEL TIER PREFERENCE</div>
+              <select
+                value={preferences.hotelTier || 'Comfort (Curated Boutique)'}
+                onChange={(e) => handleUpdatePref({ hotelTier: e.target.value })}
+                className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              >
+                <option value="Comfort (Curated Boutique)">Comfort (Curated Boutique)</option>
+                <option value="Budget-Friendly (Smart Value)">Budget-Friendly (Smart Value)</option>
+                <option value="Luxury (5-Star & Premium)">Luxury (5-Star & Premium)</option>
+              </select>
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
-              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">
-                DINING & REGIONAL FOOD
-              </div>
-              <div className="text-slate-200 font-semibold">
-                {preferences.diningStyle.join(' • ')}
-              </div>
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-2">
+              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">DINING & DIETARY RESTRICTION</div>
+              <input
+                type="text"
+                value={(preferences.dietaryRestrictions || []).join(', ')}
+                onBlur={(e) =>
+                  handleUpdatePref({
+                    dietaryRestrictions: e.target.value
+                      .split(',')
+                      .map((x) => x.trim())
+                      .filter(Boolean),
+                  })
+                }
+                onChange={(e) =>
+                  setMemory((m) => ({
+                    ...m,
+                    preferences: { ...m.preferences, dietaryRestrictions: e.target.value.split(',') },
+                  }))
+                }
+                className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              />
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
-              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">
-                TRANSIT PROFILE
-              </div>
-              <div className="text-slate-200 font-semibold">
-                {preferences.transitPreferences.join(' • ')}
-              </div>
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-2">
+              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">TRANSIT PREFERENCE</div>
+              <input
+                type="text"
+                value={preferences.transitStyle || (preferences.transitPreferences || []).join(' • ')}
+                onBlur={(e) => handleUpdatePref({ transitStyle: e.target.value })}
+                onChange={(e) =>
+                  setMemory((m) => ({ ...m, preferences: { ...m.preferences, transitStyle: e.target.value } }))
+                }
+                className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              />
             </div>
 
-            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-1.5">
-              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">
-                WAKE-UP & MORNING PACING
-              </div>
-              <div className="text-slate-200 font-semibold">
-                {preferences.wakeUpPreference}
-              </div>
+            <div className="p-4 rounded-2xl bg-white/5 border border-white/5 space-y-2">
+              <div className="text-[10px] font-mono text-slate-400 uppercase font-bold">DEFAULT PACING</div>
+              <select
+                value={preferences.travelPace || 'Moderate (Balanced Exploration)'}
+                onChange={(e) => handleUpdatePref({ travelPace: e.target.value })}
+                className="w-full bg-space-950 border border-white/15 rounded-xl px-3 py-2 text-xs text-white"
+              >
+                <option value="Moderate (Balanced Exploration)">Moderate (Balanced Exploration)</option>
+                <option value="Slow & Relaxed">Slow & Relaxed</option>
+                <option value="Intense / Action-Packed">Intense / Action-Packed</option>
+              </select>
             </div>
           </div>
         </div>

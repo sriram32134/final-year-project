@@ -60,11 +60,14 @@ class Trip(Base):
     destination_name = Column(String, nullable=False)
     destination_lat = Column(Float, nullable=False)
     destination_lng = Column(Float, nullable=False)
+    start_date = Column(String, nullable=True)
+    end_date = Column(String, nullable=True)
     duration_days = Column(Integer, default=4)
     travelers = Column(Integer, default=2)
     budget = Column(Float, default=30000.0)
     currency = Column(String, default="INR")
     summary = Column(Text, nullable=True)
+    plan_payload_json = Column(Text, nullable=True)
     status = Column(String, default="completed")
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
@@ -177,6 +180,9 @@ class TripRevision(Base):
     condition_change = Column(String, nullable=False)
     disruption_type = Column(String, default="weather_alert")
     summary = Column(Text, nullable=True)
+    before_snapshot_json = Column(Text, nullable=True)
+    after_snapshot_json = Column(Text, nullable=True)
+    preserved_bookings_json = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
 
     trip = relationship("Trip", back_populates="revisions")
@@ -232,8 +238,12 @@ class BookingRecord(Base):
     service_type = Column(String, nullable=False)  # "flight" or "hotel"
     offer_id = Column(String, nullable=False)
     provider = Column(String, nullable=False)  # "duffel", "amadeus", "geoapify_places", "verified_search"
+    booking_mode = Column(String, default="external_checkout")  # "sandbox", "production", "external_checkout"
     supplier_reference = Column(String, nullable=True)
-    status = Column(String, default="CONFIRMED")  # "CONFIRMED", "UNRESERVED", "PENDING_APPROVAL", "CANCELLED"
+    supplier_evidence_json = Column(Text, nullable=True)
+    is_sandbox = Column(Boolean, default=False)
+    idempotency_key = Column(String, nullable=True, index=True)
+    status = Column(String, default="OFFER_SELECTED")  # SEARCHED, OFFER_SELECTED, REVALIDATION_REQUIRED, PENDING_USER_APPROVAL, SANDBOX_CONFIRMED, EXTERNAL_CHECKOUT, CONFIRMED, FAILED, CANCELLED
     customer_name = Column(String, nullable=False)
     customer_email = Column(String, nullable=False)
     customer_phone = Column(String, nullable=True)
@@ -243,7 +253,9 @@ class BookingRecord(Base):
     passengers_or_guests = Column(Integer, default=1)
     total_price_inr = Column(Float, nullable=False)
     currency = Column(String, default="INR")
-    payment_method = Column(String, default="online_verified")
+    payment_method = Column(String, default="external_checkout")
+    cancellation_policy = Column(Text, nullable=True)
+    error_message = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 

@@ -49,7 +49,7 @@ async def get_place_by_id(place_id: str = Path(..., description="Place ID")):
     if place_id in _PLACES_CACHE:
         return _PLACES_CACHE[place_id]
     
-    # Generic fallback place
+    # Generic fallback place (never invent synthetic ratings)
     name_clean = place_id.replace("geoapify-", "").replace("osm-", "").replace("-", " ").title()
     return NearbyPlace(
         id=place_id,
@@ -57,6 +57,7 @@ async def get_place_by_id(place_id: str = Path(..., description="Place ID")):
         category="Attraction",
         latitude=20.0,
         longitude=78.0,
-        rating=4.8,
-        description=f"Verified cultural point of interest: {name_clean}."
+        rating=None,
+        description=f"Point of interest: {name_clean}.",
+        sourceMetadata={"source": "id_fallback"},
     )

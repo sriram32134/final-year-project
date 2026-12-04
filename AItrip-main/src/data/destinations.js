@@ -298,53 +298,7 @@ export const DESTINATIONS_DATA = [
   }
 ];
 
-export const MOCK_TRAVEL_ROUTES = [
-  {
-    id: 'route-hyd-goa',
-    fromName: 'Hyderabad',
-    fromCoords: [17.3850, 78.4867],
-    toName: 'Goa',
-    toCoords: [15.2993, 74.1240],
-    label: '6E 5234 • 1h 25m',
-    color: '#00f0ff',
-  },
-  {
-    id: 'route-hyd-dxb',
-    fromName: 'Hyderabad',
-    fromCoords: [17.3850, 78.4867],
-    toName: 'Dubai',
-    toCoords: [25.2048, 55.2708],
-    label: 'EK 527 • 3h 45m',
-    color: '#38bdf8',
-  },
-  {
-    id: 'route-dxb-cdg',
-    fromName: 'Dubai',
-    fromCoords: [25.2048, 55.2708],
-    toName: 'Paris',
-    toCoords: [48.8566, 2.3522],
-    label: 'AF 655 • 7h 10m',
-    color: '#60a5fa',
-  },
-  {
-    id: 'route-hyd-sin',
-    fromName: 'Hyderabad',
-    fromCoords: [17.3850, 78.4867],
-    toName: 'Singapore',
-    toCoords: [1.3521, 103.8198],
-    label: 'SQ 523 • 4h 30m',
-    color: '#2dd4bf',
-  },
-  {
-    id: 'route-sin-bali',
-    fromName: 'Singapore',
-    fromCoords: [1.3521, 103.8198],
-    toName: 'Bali',
-    toCoords: [-8.4095, 115.1889],
-    label: 'GA 843 • 2h 40m',
-    color: '#34d399',
-  }
-];
+export const MOCK_TRAVEL_ROUTES = [];
 
 export const WORLD_DESTINATIONS = [
   {

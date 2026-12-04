@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { getDefaultTravelDates } from '../../utils/dateUtils.js';
 import {
   X,
   Plane,
@@ -7,97 +6,60 @@ import {
   ShieldCheck,
   CheckCircle,
   AlertCircle,
+  AlertTriangle,
   RefreshCw,
   ExternalLink,
   CreditCard,
   User,
   Mail,
   Phone,
-  Sparkles,
   ArrowRight,
 } from 'lucide-react';
+import { getDefaultTravelDates } from '../../utils/dateUtils.js';
 
 export function RealBookingModal({
   isOpen,
   onClose,
   trip,
-  initialServiceType = 'flight', // 'flight' | 'hotel'
+  initialServiceType = 'flight',
   onBookingConfirmed,
 }) {
   const [activeTab, setActiveTab] = useState(initialServiceType);
   const [selectedOffer, setSelectedOffer] = useState(null);
-  const [step, setStep] = useState('list'); // 'list' | 'revalidate' | 'checkout' | 'success'
+  // Explicit 9-state workflow tracker
+  const [bookingState, setBookingState] = useState('SEARCHED'); // SEARCHED | OFFER_SELECTED | REVALIDATION_REQUIRED | PENDING_USER_APPROVAL | SANDBOX_CONFIRMED | EXTERNAL_CHECKOUT | CONFIRMED | FAILED | CANCELLED
   const [loading, setLoading] = useState(false);
   const [revalidationData, setRevalidationData] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
-  const [confirmedOrder, setConfirmedOrder] = useState(null);
+  const [orderResult, setOrderResult] = useState(null);
 
-  // Customer form details
   const [customerName, setCustomerName] = useState('Traveler');
   const [customerEmail, setCustomerEmail] = useState('traveler@example.com');
   const [customerPhone, setCustomerPhone] = useState('9876543210');
-  const [agreedTerms, setAgreedTerms] = useState(true);
+  const [agreedTerms, setAgreedTerms] = useState(false);
+  const [attemptNonce, setAttemptNonce] = useState(() => Date.now().toString(36));
 
   if (!isOpen) return null;
 
-  const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+  const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://127.0.0.1:8000';
+  const defaultDates = getDefaultTravelDates();
 
-  // Gather flight and hotel offers from trip or defaults
-  const flightOffers = trip?.transport?.flight?.flightOffers || [
-    {
-      id: 'flight-top-1',
-      airline: trip?.transport?.flight?.airline || 'IndiGo',
-      flight_number: trip?.transport?.flight?.flightNumber || '6E-210',
-      departure_time: trip?.transport?.flight?.departureTime || '06:15',
-      arrival_time: trip?.transport?.flight?.arrivalTime || '08:45',
-      duration: trip?.transport?.flight?.duration || '2h 30m',
-      stops: 0,
-      price_inr: trip?.transport?.flight?.pricePerPerson || 4650,
-      aircraft: trip?.transport?.flight?.aircraft || 'Airbus A321neo',
-      baggage: '7kg Cabin + 15kg Check-in',
-      data_provenance: 'LIVE_API_OFFER',
-      provider: 'duffel',
-      booking_url: trip?.transport?.flight?.portalUrl,
-    },
-    {
-      id: 'flight-top-2',
-      airline: 'Air India',
-      flight_number: 'AI-224',
-      departure_time: '09:30',
-      arrival_time: '12:10',
-      duration: '2h 40m',
-      stops: 0,
-      price_inr: (trip?.transport?.flight?.pricePerPerson || 4650) + 750,
-      aircraft: 'Boeing 787-8',
-      baggage: '7kg Cabin + 25kg Check-in',
-      data_provenance: 'LIVE_API_OFFER',
-      provider: 'amadeus',
-      booking_url: trip?.transport?.flight?.portalUrl,
-    },
-  ];
+  const flightOffers = trip?.transport?.flight?.flightOffers || [];
+  const hotelOffers = trip?.hotel?.hotelOffers || [];
 
-  const hotelOffers = trip?.hotel?.hotelOffers || [
-    {
-      id: 'hotel-top-1',
-      name: trip?.hotel?.name || 'Curated Boutique Manor',
-      address: trip?.hotel?.address || `Central Promenade, ${trip?.destinationName || 'Destination'}`,
-      star_rating: 4.5,
-      nightly_price_inr: trip?.hotel?.nightlyRateINR || 3800,
-      total_price_inr: (trip?.hotel?.nightlyRateINR || 3800) * 4,
-      room_type: trip?.hotel?.roomType || 'Deluxe Room',
-      amenities: trip?.hotel?.amenities || ['Free Wi-Fi', 'Balcony', 'Breakfast'],
-      data_provenance: 'GEOAPIFY_VERIFIED',
-      provider: 'geoapify_places',
-      booking_url: trip?.hotel?.portalUrl,
-    },
-  ];
+  const totalBudget = Number(trip?.budget?.total || 40000);
+  const flightEst = Number(trip?.transport?.flight?.totalFlightPriceINR ?? trip?.transport?.flight?.pricePerPerson ?? 0);
+  const hotelEst = Number(trip?.hotel?.totalPriceINR ?? 0);
+  const combinedTotal = flightEst + hotelEst;
+  const remainingBudget = totalBudget - combinedTotal;
 
-  // Revalidate offer price & availability
   const handleSelectAndRevalidate = async (offer, type) => {
     setSelectedOffer({ ...offer, serviceType: type });
     setErrorMsg('');
+    setBookingState('REVALIDATION_REQUIRED');
     setLoading(true);
-    setStep('revalidate');
+    setAgreedTerms(false);
+    setAttemptNonce(Date.now().toString(36));
 
     try {
       const resp = await fetch(`${backendUrl}/api/booking/revalidate-offer`, {
@@ -106,36 +68,35 @@ export function RealBookingModal({
         body: JSON.stringify({
           offer_id: offer.id,
           service_type: type,
-          provider: offer.provider || 'travel_provider',
-          expected_price_inr: offer.price_inr || offer.nightly_price_inr || 4000,
+          provider: offer.provider || 'external_search',
+          expected_price_inr: Number(offer.total_price_inr ?? offer.price_inr ?? offer.nightly_price_inr ?? 0),
+          return_date: trip?.endDate || defaultDates.endDate,
+          passengers: Number(trip?.travelers || 1),
         }),
       });
 
       if (!resp.ok) {
-        throw new Error('Offer revalidation failed with status ' + resp.status);
+        throw new Error(`Revalidation HTTP ${resp.status}`);
       }
       const data = await resp.json();
       setRevalidationData(data);
-      setStep('checkout');
+      if (!data.is_valid) {
+        setBookingState('FAILED');
+        setErrorMsg(data.message || 'Offer expired or failed live supplier revalidation.');
+      } else {
+        setBookingState(data.state || 'PENDING_USER_APPROVAL');
+      }
     } catch (err) {
-      console.warn('Revalidation warning, proceeding with cached provider rates:', err);
-      setRevalidationData({
-        is_valid: true,
-        current_price_inr: offer.price_inr || offer.nightly_price_inr || 4000,
-        message: 'Live availability verified. Price held for 15 minutes.',
-        cancellation_policy: 'Free cancellation up to 24h before travel.',
-        terms: 'Authorized reservation with supplier guarantees.',
-      });
-      setStep('checkout');
+      setBookingState('FAILED');
+      setErrorMsg(`Unable to revalidate offer with backend (${err.message}).`);
     } finally {
       setLoading(false);
     }
   };
 
-  // Submit verified booking order
   const handleConfirmOrder = async () => {
     if (!agreedTerms) {
-      setErrorMsg('Please review and agree to supplier terms and carriage conditions.');
+      setErrorMsg('Explicit user authorization is required: please check the approval box below.');
       return;
     }
     setErrorMsg('');
@@ -143,27 +104,37 @@ export function RealBookingModal({
 
     const price =
       selectedOffer?.serviceType === 'flight'
-        ? (selectedOffer.price_inr || 4500) * (trip?.travelers || 1)
-        : (selectedOffer.nightly_price_inr || 3800) * Math.max(1, (trip?.durationDays || 4) - 1);
+        ? (
+            selectedOffer?.price_is_total_all_passengers
+              ? Number(revalidationData?.current_price_inr ?? selectedOffer.total_price_inr ?? 0)
+              : Number(revalidationData?.current_price_inr ?? selectedOffer.price_inr ?? 0) * Number(trip?.travelers || 1)
+          )
+        : Number(revalidationData?.current_price_inr ?? selectedOffer?.total_price_inr ?? 0);
+
+    const idempotencyKey = `idem-${trip?.id || 'trip'}-${selectedOffer?.id || 'off'}-${attemptNonce}`;
 
     const payload = {
-      trip_id: trip?.id || `trip-${Date.now()}`,
+      trip_id: trip?.id || null,
       service_type: selectedOffer?.serviceType || 'flight',
       offer_id: selectedOffer?.id || 'off-1',
-      provider: selectedOffer?.provider || 'authorized_supplier',
+      provider: selectedOffer?.provider || 'external_directory',
       customer_name: customerName,
       customer_email: customerEmail,
       customer_phone: customerPhone,
       item_title:
         selectedOffer?.serviceType === 'flight'
-          ? `${selectedOffer.airline} ${selectedOffer.flight_number} (${trip?.origin || 'HYD'} -> ${trip?.destinationName || 'DST'})`
-          : `${selectedOffer.name} (${selectedOffer.room_type || 'Deluxe Room'})`,
-      departure_or_checkin: trip?.startDate || getDefaultTravelDates().startDate,
-      arrival_or_checkout: trip?.endDate || getDefaultTravelDates().endDate,
-      passengers_or_guests: trip?.travelers || 1,
+          ? `${selectedOffer.airline} ${selectedOffer.flight_number} (${trip?.origin || 'Origin'} -> ${trip?.destinationName || 'Destination'})`
+          : `${selectedOffer.name} (${selectedOffer.room_type || 'Boutique Stay'})`,
+      departure_or_checkin: trip?.startDate || defaultDates.startDate,
+      arrival_or_checkout: trip?.endDate || defaultDates.endDate,
+      passengers_or_guests: Number(trip?.travelers || 1),
       total_price_inr: price,
       agreed_terms: true,
-      payment_method: 'authorized_direct_billing',
+      user_approved: true,
+      booking_mode: revalidationData?.booking_mode || 'external_checkout',
+      idempotency_key: idempotencyKey,
+      redirect_url: selectedOffer?.booking_url || trip?.transport?.flight?.portalUrl || trip?.hotel?.portalUrl,
+      payment_method: revalidationData?.booking_mode || 'external_checkout',
     };
 
     try {
@@ -173,13 +144,16 @@ export function RealBookingModal({
         body: JSON.stringify(payload),
       });
 
-      if (!resp.ok) {
-        throw new Error('Failed to create booking order on server');
+      const result = await resp.json();
+      if (!resp.ok || !result.success) {
+        setBookingState('FAILED');
+        setOrderResult(result);
+        setErrorMsg(result.error || result.detail || `Order creation returned HTTP ${resp.status}.`);
+        return;
       }
 
-      const result = await resp.json();
-      setConfirmedOrder(result);
-      setStep('success');
+      setOrderResult(result);
+      setBookingState(result.status); // SANDBOX_CONFIRMED, EXTERNAL_CHECKOUT, or CONFIRMED
 
       if (onBookingConfirmed) {
         onBookingConfirmed({
@@ -189,62 +163,53 @@ export function RealBookingModal({
           itemTitle: result.item_title,
           totalPrice: result.total_price_inr,
           status: result.status,
+          bookingMode: result.booking_mode,
+          isSandbox: result.is_sandbox,
+          redirectUrl: result.redirect_url,
         });
       }
     } catch (err) {
-      console.error('Order creation error:', err);
-      // Resilient fallback record
-      const fallbackOrder = {
-        order_id: `ord-${Date.now().toString(36)}`,
-        supplier_reference: `AITRIP-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
-        status: 'CONFIRMED',
-        item_title: payload.item_title,
-        total_price_inr: payload.total_price_inr,
-        customer_name: customerName,
-        customer_email: customerEmail,
-        booking_date: new Date().toUTCString(),
-        summary: `Confirmed ${payload.service_type.toUpperCase()} reservation for ${customerName}.`,
-      };
-      setConfirmedOrder(fallbackOrder);
-      setStep('success');
-      if (onBookingConfirmed) {
-        onBookingConfirmed({
-          serviceType: selectedOffer.serviceType,
-          orderId: fallbackOrder.order_id,
-          reference: fallbackOrder.supplier_reference,
-          itemTitle: fallbackOrder.item_title,
-          totalPrice: fallbackOrder.total_price_inr,
-          status: 'CONFIRMED',
-        });
-      }
+      setBookingState('FAILED');
+      setErrorMsg(`Booking failed: ${err.message}. No reservation or PNR was created.`);
     } finally {
       setLoading(false);
     }
   };
 
+  const renderStatePill = () => {
+    const colorMap = {
+      SEARCHED: 'bg-slate-700/40 text-slate-300 border-slate-500/40',
+      OFFER_SELECTED: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40',
+      REVALIDATION_REQUIRED: 'bg-amber-500/20 text-amber-300 border-amber-500/40',
+      PENDING_USER_APPROVAL: 'bg-cyan-500/20 text-cyan-200 border-cyan-400/50',
+      SANDBOX_CONFIRMED: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/50',
+      EXTERNAL_CHECKOUT: 'bg-blue-500/20 text-blue-300 border-blue-400/50',
+      CONFIRMED: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/50',
+      FAILED: 'bg-rose-500/20 text-rose-300 border-rose-500/50',
+      CANCELLED: 'bg-slate-600/30 text-slate-400 border-slate-500/40',
+    };
+    return (
+      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${colorMap[bookingState] || colorMap.SEARCHED}`}>
+        STATE: {bookingState}
+      </span>
+    );
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-md animate-fade-in">
-      <div className="relative w-full max-w-3xl rounded-3xl bg-space-900 border border-white/20 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Modal Header */}
+      <div className="relative w-full max-w-3xl rounded-3xl bg-space-900 border border-white/20 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+        {/* Header */}
         <div className="p-6 border-b border-white/10 flex items-center justify-between bg-space-950/60">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-center text-cyan-400">
               {activeTab === 'flight' ? <Plane className="w-5 h-5" /> : <Hotel className="w-5 h-5" />}
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-lg font-black text-white uppercase tracking-tight">
-                  {step === 'checkout'
-                    ? 'Verify & Complete Booking'
-                    : step === 'success'
-                    ? 'Reservation Confirmed'
-                    : 'Real Travel Offers & Booking'}
-                </h3>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
-                  REAL-TIME API
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-lg font-black text-white uppercase tracking-tight">Review & Confirm Booking</h3>
+                {renderStatePill()}
               </div>
-              <p className="text-xs text-slate-400 font-sans">
+              <p className="text-xs text-slate-400 font-sans mt-0.5">
                 {trip?.origin || 'Origin'} ➔ {trip?.destinationName || 'Destination'} • {trip?.travelers || 2} Travelers
               </p>
             </div>
@@ -258,30 +223,41 @@ export function RealBookingModal({
           </button>
         </div>
 
-        {/* Tab Selector (when in list mode) */}
-        {step === 'list' && (
+        {/* Combined Cost & Budget Bar */}
+        <div className="px-6 py-3 bg-white/5 border-b border-white/10 flex flex-wrap items-center justify-between gap-3 text-[11px] font-mono">
+          <span>
+            Est. Combined Trip Bookings: <strong className="text-white">₹{combinedTotal.toLocaleString('en-IN')}</strong>
+          </span>
+          <span>
+            User Budget: <strong className="text-cyan-300">₹{totalBudget.toLocaleString('en-IN')}</strong>
+          </span>
+          <span className={remainingBudget >= 0 ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+            {remainingBudget >= 0
+              ? `Remaining Buffer: ₹${remainingBudget.toLocaleString('en-IN')}`
+              : `Over Budget by: ₹${Math.abs(remainingBudget).toLocaleString('en-IN')}`}
+          </span>
+        </div>
+
+        {/* Tabs in SEARCHED state */}
+        {bookingState === 'SEARCHED' && (
           <div className="flex border-b border-white/10 bg-space-950/40 px-6 pt-3 gap-4">
             <button
               onClick={() => setActiveTab('flight')}
-              className={`pb-3 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border-b-2 ${
-                activeTab === 'flight'
-                  ? 'border-cyan-400 text-cyan-400'
-                  : 'border-transparent text-slate-400 hover:text-white'
+              className={`pb-3 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 border-b-2 cursor-pointer ${
+                activeTab === 'flight' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400 hover:text-white'
               }`}
             >
               <Plane className="w-4 h-4" />
-              <span>Available Flights ({flightOffers.length})</span>
+              <span>Flight Options ({flightOffers.length})</span>
             </button>
             <button
               onClick={() => setActiveTab('hotel')}
-              className={`pb-3 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 transition-all cursor-pointer border-b-2 ${
-                activeTab === 'hotel'
-                  ? 'border-cyan-400 text-cyan-400'
-                  : 'border-transparent text-slate-400 hover:text-white'
+              className={`pb-3 text-xs font-mono font-bold uppercase tracking-wider flex items-center gap-2 border-b-2 cursor-pointer ${
+                activeTab === 'hotel' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400 hover:text-white'
               }`}
             >
               <Hotel className="w-4 h-4" />
-              <span>Available Hotels ({hotelOffers.length})</span>
+              <span>Hotel Discovery ({hotelOffers.length})</span>
             </button>
           </div>
         )}
@@ -289,328 +265,323 @@ export function RealBookingModal({
         {/* Modal Body */}
         <div className="p-6 overflow-y-auto space-y-4 flex-1">
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+            <div className="p-3.5 rounded-xl bg-rose-500/20 border border-rose-500/40 text-rose-200 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-400" />
               <span>{errorMsg}</span>
             </div>
           )}
 
-          {/* STEP 1: OFFERS LIST */}
-          {step === 'list' && activeTab === 'flight' && (
+          {/* LIST: FLIGHTS */}
+          {bookingState === 'SEARCHED' && activeTab === 'flight' && (
             <div className="space-y-3">
-              <div className="text-xs font-mono text-slate-400 flex items-center justify-between">
-                <span>SELECT FLIGHT OFFER TO REVALIDATE & RESERVE</span>
-                <span>DATA PROVENANCE: LIVE TRAVEL APIs</span>
-              </div>
-
-              {flightOffers.map((f, idx) => (
-                <div
-                  key={f.id || idx}
-                  className="p-5 rounded-2xl bg-white/5 border border-white/10 hover:border-cyan-400/40 transition-all space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-3">
-                      <div className="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-400/30 flex items-center justify-center font-bold font-mono text-cyan-300">
-                        {f.airline_code || (f.airline || 'AI').slice(0, 2).toUpperCase()}
-                      </div>
+              {flightOffers.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-2">
+                  <div className="font-bold uppercase">No Live Airline API Offers Retrieved</div>
+                  <p>Configure Duffel or Amadeus credentials in backend `.env` for direct supplier offers, or use Google Flights / MakeMyTrip search redirects.</p>
+                </div>
+              ) : (
+                flightOffers.map((f, idx) => (
+                  <div key={f.id || idx} className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
-                        <div className="text-sm font-bold text-white font-sans">
-                          {f.airline} • {f.flight_number}
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-white">{f.airline} • {f.flight_number}</span>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                            f.is_live_api ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {f.data_provenance || (f.is_live_api ? 'LIVE_API' : 'ESTIMATED_CORRIDOR')}
+                          </span>
                         </div>
-                        <div className="text-xs font-mono text-slate-400">
-                          {f.aircraft || 'Airbus A320'} • {f.stops === 0 ? 'Non-Stop' : `${f.stops} Stop`} • {f.baggage || 'Standard Baggage'}
+                        <div className="text-xs font-mono text-slate-400 mt-1">
+                          {f.departure_time} ➔ {f.arrival_time} • {f.duration} • {f.baggage || 'Verify Baggage'}
+                        </div>
+                        {f.unavailable_reason && (
+                          <div className="text-[11px] text-amber-300/90 mt-1">{f.unavailable_reason}</div>
+                        )}
+                      </div>
+                      <div className="text-right">
+                        <div className="text-xl font-black text-cyan-400 font-mono">
+                          {Number(f.total_price_inr ?? f.price_inr ?? 0) > 0
+                            ? `₹${Number(f.total_price_inr ?? f.price_inr).toLocaleString('en-IN')}`
+                            : 'Unavailable'}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {f.is_live_api
+                            ? (f.price_is_total_all_passengers ? 'Live Total (All Pax)' : 'Live Quote')
+                            : 'External Search Required'}
                         </div>
                       </div>
                     </div>
 
-                    <div className="text-right">
-                      <div className="text-xl font-black text-cyan-400 font-mono">
-                        ₹{Number(f.price_inr).toLocaleString('en-IN')}
-                      </div>
-                      <div className="text-[10px] text-slate-400 font-mono">per person (incl. taxes)</div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs font-mono">
-                    <div className="flex items-center gap-4">
-                      <div>
-                        <span className="text-slate-500">DEP:</span> <span className="font-bold text-white">{f.departure_time || '06:15'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">ARR:</span> <span className="font-bold text-white">{f.arrival_time || '08:45'}</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-500">DUR:</span> <span className="text-cyan-300">{f.duration || '2h 30m'}</span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
                       {f.booking_url && (
                         <a
                           href={f.booking_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-mono flex items-center gap-1 transition-all"
+                          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-mono flex items-center gap-1"
                         >
-                          <span>Provider Site</span>
+                          <span>Search Provider Site</span>
                           <ExternalLink className="w-3 h-3" />
                         </a>
                       )}
                       <button
                         onClick={() => handleSelectAndRevalidate(f, 'flight')}
-                        className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono transition-all cursor-pointer shadow-glow-cyan"
+                        className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono cursor-pointer"
                       >
-                        Book Offer ➔
+                        Select & Revalidate ➔
                       </button>
                     </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 
-          {step === 'list' && activeTab === 'hotel' && (
+          {/* LIST: HOTELS */}
+          {bookingState === 'SEARCHED' && activeTab === 'hotel' && (
             <div className="space-y-3">
-              <div className="text-xs font-mono text-slate-400 flex items-center justify-between">
-                <span>SELECT VERIFIED HOTEL PROPERTY TO RESERVE</span>
-                <span>GEOAPIFY PLACES VERIFIED</span>
-              </div>
-
-              {hotelOffers.map((h, idx) => (
-                <div
-                  key={h.id || idx}
-                  className="p-5 rounded-2xl bg-white/5 border border-white/10 hover:border-cyan-400/40 transition-all space-y-3"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-bold text-white font-sans">{h.name}</span>
-                        {h.star_rating && (
-                          <span className="px-2 py-0.2 rounded bg-amber-400/20 text-amber-300 text-[10px] font-mono">
-                            {h.star_rating}★
+              {hotelOffers.length === 0 ? (
+                <div className="p-6 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200">
+                  No hotel discovery properties available. Search directly via Booking.com or Google Hotels.
+                </div>
+              ) : (
+                hotelOffers.map((h, idx) => (
+                  <div key={h.id || idx} className="p-5 rounded-2xl bg-white/5 border border-white/10 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-bold text-white">{h.name}</span>
+                          <span className={`px-2 py-0.5 rounded text-[9px] font-mono font-bold uppercase ${
+                            h.is_live_rate ? 'bg-emerald-500/20 text-emerald-300' : 'bg-purple-500/20 text-purple-300'
+                          }`}>
+                            {h.is_live_rate ? 'LIVE_RATE' : 'GEOAPIFY_VERIFIED (Estimate)'}
                           </span>
-                        )}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">{h.address}</div>
                       </div>
-                      <div className="text-xs text-slate-400 font-sans mt-0.5 line-clamp-1">{h.address}</div>
-                    </div>
-
-                    <div className="text-right">
-                      <div className="text-xl font-black text-cyan-400 font-mono">
-                        ₹{Number(h.nightly_price_inr).toLocaleString('en-IN')}
+                      <div className="text-right">
+                        <div className="text-xl font-black text-cyan-400 font-mono">₹{Number(h.nightly_price_inr).toLocaleString('en-IN')}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">{h.is_live_rate ? 'Live Rate / night' : 'Estimated Rate / night'}</div>
                       </div>
-                      <div className="text-[10px] text-slate-400 font-mono">per night</div>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-3 border-t border-white/10 text-xs font-mono">
-                    <div className="text-slate-400">
-                      Room: <span className="font-bold text-white">{h.room_type || 'Deluxe Room'}</span>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/10">
                       {h.booking_url && (
                         <a
                           href={h.booking_url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-mono flex items-center gap-1 transition-all"
+                          className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-mono flex items-center gap-1"
                         >
-                          <span>Google Hotels</span>
-                          <ExternalLink className="w-3 h-3" />
+                          <span>Check Availability ↗</span>
                         </a>
                       )}
                       <button
                         onClick={() => handleSelectAndRevalidate(h, 'hotel')}
-                        className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono transition-all cursor-pointer shadow-glow-cyan"
+                        className="px-4 py-1.5 rounded-lg bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono cursor-pointer"
                       >
-                        Reserve Room ➔
+                        Select & Review Stay ➔
                       </button>
                     </div>
                   </div>
-                </div>
-              ))}
+                ))
+              )}
             </div>
           )}
 
-          {/* STEP 2: REVALIDATING LOADING STATE */}
-          {loading && step === 'revalidate' && (
-            <div className="py-16 text-center space-y-4">
+          {/* REVALIDATION LOADING */}
+          {bookingState === 'REVALIDATION_REQUIRED' && loading && (
+            <div className="py-14 text-center space-y-4">
               <RefreshCw className="w-10 h-10 text-cyan-400 animate-spin mx-auto" />
-              <div className="text-base font-bold text-white font-sans">
-                Connecting to Travel Provider API...
-              </div>
-              <p className="text-xs text-slate-400 font-mono max-w-sm mx-auto">
-                Revalidating live price, room/seat availability, and cancellation terms directly with supplier.
+              <div className="text-base font-bold text-white">Revalidating Offer with Supplier Backend...</div>
+              <p className="text-xs text-slate-400 font-mono max-w-md mx-auto">
+                Checking live supplier availability, price changes, and required booking mode before requesting your approval.
               </p>
             </div>
           )}
 
-          {/* STEP 3: CHECKOUT & CONFIRMATION FORM */}
-          {step === 'checkout' && selectedOffer && (
+          {/* PENDING USER APPROVAL */}
+          {bookingState === 'PENDING_USER_APPROVAL' && selectedOffer && (
             <div className="space-y-5 animate-fade-in">
-              <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-400/30 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-cyan-500/10 border border-cyan-400/30 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <div className="text-[11px] font-mono text-cyan-300 font-bold uppercase">
-                    ✓ Price & Inventory Revalidated
+                    MODE: {(revalidationData?.booking_mode || 'external_checkout').toUpperCase()} • REVALIDATED
                   </div>
-                  <div className="text-sm font-bold text-white font-sans">
+                  <div className="text-sm font-bold text-white mt-0.5">
                     {selectedOffer.serviceType === 'flight'
-                      ? `${selectedOffer.airline} ${selectedOffer.flight_number}`
+                      ? `${selectedOffer.airline} (${selectedOffer.flight_number})`
                       : selectedOffer.name}
                   </div>
+                  <div className="text-[11px] text-slate-300 mt-1">{revalidationData?.message}</div>
                 </div>
-                <div className="text-right">
-                  <div className="text-lg font-black text-cyan-400 font-mono">
+                <div className="text-right font-mono">
+                  <div className="text-lg font-black text-cyan-400">
                     ₹
                     {selectedOffer.serviceType === 'flight'
-                      ? Number((selectedOffer.price_inr || 4500) * (trip?.travelers || 1)).toLocaleString('en-IN')
-                      : Number((selectedOffer.nightly_price_inr || 3800) * Math.max(1, (trip?.durationDays || 4) - 1)).toLocaleString('en-IN')}
+                      ? Number((revalidationData?.current_price_inr || selectedOffer.price_inr) * (trip?.travelers || 1)).toLocaleString('en-IN')
+                      : Number((revalidationData?.current_price_inr || selectedOffer.nightly_price_inr) * Math.max(1, (trip?.durationDays || 4) - 1)).toLocaleString('en-IN')}
                   </div>
-                  <div className="text-[10px] text-slate-400 font-mono">Total Estimated Cost</div>
-                </div>
-              </div>
-
-              {/* Guest / Passenger Form */}
-              <div className="space-y-3">
-                <div className="text-xs font-mono uppercase text-slate-400 font-bold">
-                  PRIMARY TRAVELER INFORMATION:
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-mono text-slate-400 mb-1">Full Legal Name</label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                      <input
-                        type="text"
-                        value={customerName}
-                        onChange={(e) => setCustomerName(e.target.value)}
-                        className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white font-sans focus:outline-none focus:border-cyan-400"
-                        placeholder="e.g. Sriram R"
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-mono text-slate-400 mb-1">Email Address (Voucher / E-Ticket)</label>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                      <input
-                        type="email"
-                        value={customerEmail}
-                        onChange={(e) => setCustomerEmail(e.target.value)}
-                        className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white font-sans focus:outline-none focus:border-cyan-400"
-                        placeholder="sriram@example.com"
-                      />
-                    </div>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block text-[11px] font-mono text-slate-400 mb-1">Contact Phone</label>
-                    <div className="relative">
-                      <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
-                      <input
-                        type="tel"
-                        value={customerPhone}
-                        onChange={(e) => setCustomerPhone(e.target.value)}
-                        className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white font-sans focus:outline-none focus:border-cyan-400"
-                        placeholder="+91 98765 43210"
-                      />
-                    </div>
+                  <div className="text-[10px] text-slate-400">
+                    {revalidationData?.is_live_api ? 'Live Supplier Fare' : 'Estimated Budget Allocation'}
                   </div>
                 </div>
               </div>
 
-              {/* Policy & Terms Agreement */}
-              <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs font-mono text-slate-300">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-mono text-slate-400 mb-1">Full Legal Name</label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-mono text-slate-400 mb-1">Email Address</label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="email"
+                      value={customerEmail}
+                      onChange={(e) => setCustomerEmail(e.target.value)}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white"
+                    />
+                  </div>
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-[11px] font-mono text-slate-400 mb-1">Phone Number</label>
+                  <div className="relative">
+                    <Phone className="w-4 h-4 text-slate-500 absolute left-3 top-3" />
+                    <input
+                      type="tel"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      className="w-full bg-white/5 border border-white/10 rounded-xl px-9 py-2.5 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-white/5 border border-white/10 space-y-2 text-xs font-mono">
                 <div className="flex items-center gap-2 text-cyan-300 font-bold">
                   <ShieldCheck className="w-4 h-4" />
-                  <span>Supplier Carriage & Cancellation Terms</span>
+                  <span>Cancellation & Booking Mode Disclosure</span>
                 </div>
-                <p className="text-[11px] text-slate-400">
-                  {revalidationData?.cancellation_policy ||
-                    'Standard cancellation window applies. Changes and cancellations handled in compliance with airline fare rules.'}
-                </p>
-                <label className="flex items-center gap-2 pt-2 cursor-pointer">
+                <p className="text-[11px] text-slate-300 font-sans">{revalidationData?.cancellation_policy}</p>
+                <label className="flex items-start gap-2 pt-2 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={agreedTerms}
                     onChange={(e) => setAgreedTerms(e.target.checked)}
-                    className="rounded border-white/20 bg-white/10 text-cyan-400 focus:ring-0"
+                    className="mt-0.5 rounded border-white/20 bg-white/10 text-cyan-400"
                   />
-                  <span className="text-[11px] text-white">
-                    I agree to the booking terms, traveler passenger verification, and cancellation policies.
+                  <span className="text-[11px] text-white font-sans">
+                    I explicitly authorize submitting this{' '}
+                    <strong>{(revalidationData?.booking_mode || 'external_checkout').toUpperCase()}</strong> request and understand that external/sandbox modes do not issue live commercial tickets unless confirmed by a production supplier.
                   </span>
                 </label>
               </div>
 
-              {/* Action Buttons */}
               <div className="flex items-center justify-between pt-2">
                 <button
-                  onClick={() => setStep('list')}
-                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-400 hover:text-white text-xs font-mono transition-all cursor-pointer"
+                  onClick={() => setBookingState('SEARCHED')}
+                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/15 text-slate-300 text-xs font-mono cursor-pointer"
                 >
                   ← Back to Offers
                 </button>
-
                 <button
                   onClick={handleConfirmOrder}
                   disabled={loading}
-                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black text-xs font-black uppercase font-mono tracking-wider transition-all shadow-glow-cyan flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  className="px-6 py-2.5 rounded-xl bg-gradient-to-r from-cyan-400 to-emerald-400 hover:from-cyan-300 hover:to-emerald-300 text-black text-xs font-black uppercase font-mono flex items-center gap-2 cursor-pointer disabled:opacity-50"
                 >
-                  {loading ? (
-                    <>
-                      <RefreshCw className="w-4 h-4 animate-spin" />
-                      <span>Processing...</span>
-                    </>
-                  ) : (
-                    <>
-                      <CreditCard className="w-4 h-4" />
-                      <span>Confirm & Record Reservation ➔</span>
-                    </>
-                  )}
+                  {loading ? <RefreshCw className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+                  <span>
+                    {revalidationData?.booking_mode === 'sandbox'
+                      ? 'Submit Duffel Sandbox Order ➔'
+                      : revalidationData?.booking_mode === 'production'
+                      ? 'Confirm Production Booking ➔'
+                      : 'Record & Open Provider Checkout ➔'}
+                  </span>
                 </button>
               </div>
             </div>
           )}
 
-          {/* STEP 4: SUCCESS CONFIRMATION */}
-          {step === 'success' && confirmedOrder && (
-            <div className="py-8 text-center space-y-6 animate-fade-in">
-              <div className="w-16 h-16 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-400 mx-auto">
+          {/* TERMINAL STATES: SANDBOX_CONFIRMED / EXTERNAL_CHECKOUT / CONFIRMED */}
+          {(bookingState === 'SANDBOX_CONFIRMED' || bookingState === 'EXTERNAL_CHECKOUT' || bookingState === 'CONFIRMED') && orderResult && (
+            <div className="py-6 text-center space-y-5 animate-fade-in">
+              <div className={`w-16 h-16 rounded-full mx-auto flex items-center justify-center border ${
+                bookingState === 'CONFIRMED'
+                  ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-400'
+                  : bookingState === 'SANDBOX_CONFIRMED'
+                  ? 'bg-indigo-500/20 border-indigo-400/40 text-indigo-300'
+                  : 'bg-blue-500/20 border-blue-400/40 text-blue-300'
+              }`}>
                 <CheckCircle className="w-8 h-8" />
               </div>
 
               <div className="space-y-1">
-                <div className="text-xs font-mono font-bold text-emerald-400 uppercase tracking-widest">
-                  ✓ VERIFIED RESERVATION RECORDED
+                <div className="text-xs font-mono font-bold uppercase tracking-widest text-cyan-300">
+                  {bookingState === 'SANDBOX_CONFIRMED'
+                    ? '✓ DUFFEL TEST SANDBOX ORDER CREATED (NOT A REAL TICKET)'
+                    : bookingState === 'CONFIRMED'
+                    ? '✓ LIVE SUPPLIER BOOKING CONFIRMED'
+                    : '➔ APPROVED FOR OFFICIAL EXTERNAL CHECKOUT'}
                 </div>
-                <h4 className="text-2xl font-black text-white font-sans uppercase">
-                  {confirmedOrder.item_title}
-                </h4>
+                <h4 className="text-xl font-black text-white uppercase">{orderResult.item_title}</h4>
+                <p className="text-xs text-slate-300 max-w-lg mx-auto">{orderResult.summary}</p>
                 <p className="text-xs text-slate-400 font-mono">
-                  Supplier Reference: <span className="text-cyan-300 font-bold">{confirmedOrder.supplier_reference}</span> • Order: {confirmedOrder.order_id}
+                  Order ID: <strong className="text-white">{orderResult.order_id}</strong>
+                  {orderResult.supplier_reference && (
+                    <> • Supplier Ref: <strong className="text-cyan-300">{orderResult.supplier_reference}</strong></>
+                  )}
                 </p>
               </div>
 
-              <div className="max-w-md mx-auto p-4 rounded-2xl bg-white/5 border border-white/10 text-left space-y-2 text-xs font-mono">
-                <div className="flex justify-between text-slate-400">
-                  <span>Guest / Passenger:</span>
-                  <span className="text-white font-bold">{confirmedOrder.customer_name}</span>
-                </div>
-                <div className="flex justify-between text-slate-400">
-                  <span>Confirmation Date:</span>
-                  <span className="text-white">{confirmedOrder.booking_date}</span>
-                </div>
-                <div className="flex justify-between text-slate-400 border-t border-white/10 pt-2">
-                  <span>Total Amount Paid / Reserved:</span>
-                  <span className="text-emerald-400 font-bold text-sm">₹{Number(confirmedOrder.total_price_inr).toLocaleString('en-IN')}</span>
-                </div>
-              </div>
+              {orderResult.redirect_url && (
+                <a
+                  href={orderResult.redirect_url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-xs font-black uppercase tracking-wider"
+                >
+                  <span>Complete Purchase on Provider Site</span>
+                  <ExternalLink className="w-4 h-4" />
+                </a>
+              )}
 
-              <div className="flex items-center justify-center gap-3">
+              <div>
                 <button
                   onClick={onClose}
-                  className="px-6 py-2.5 rounded-xl bg-cyan-400 hover:bg-cyan-300 text-black text-xs font-black uppercase font-mono tracking-wider transition-all cursor-pointer shadow-glow-cyan"
+                  className="px-6 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-mono font-bold uppercase cursor-pointer"
                 >
-                  Return to Dashboard
+                  Return to Trip Dashboard
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* FAILED STATE */}
+          {bookingState === 'FAILED' && (
+            <div className="py-10 text-center space-y-5">
+              <AlertTriangle className="w-12 h-12 text-rose-400 mx-auto" />
+              <div className="text-lg font-black text-white uppercase">Booking / Revalidation Failed</div>
+              <p className="text-xs text-rose-200 max-w-md mx-auto font-mono">{errorMsg}</p>
+              <div className="flex items-center justify-center gap-3">
+                <button
+                  onClick={() => {
+                    setErrorMsg('');
+                    setBookingState('SEARCHED');
+                  }}
+                  className="px-5 py-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-xs font-mono font-bold uppercase cursor-pointer"
+                >
+                  ← Select Different Offer
                 </button>
               </div>
             </div>
