@@ -4,6 +4,7 @@ import { Layers, Navigation, ZoomIn, ZoomOut } from 'lucide-react';
 
 export function RouteMap({
   activities = [],
+  routeGeometry = [],
   selectedActivity,
   onSelectActivity,
   className = '',
@@ -27,28 +28,26 @@ export function RouteMap({
         attributionControl: false,
       }).setView(initialCenter, 11);
 
-      const rawCartoKey = import.meta.env.VITE_CARTO_API_KEY || '';
-      const cartoKey = String(rawCartoKey).trim().replace(/^["']|["']$/g, '');
-      const rawMapTilerKey = import.meta.env.VITE_MAPTILER_API_KEY || '';
-      const mapTilerKey = String(rawMapTilerKey).trim().replace(/^["']|["']$/g, '');
+      // Seamless watermark-free dark tile layer (Esri World Dark Gray Base + labels, OSM failover)
+      const primaryUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
+      const labelsUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+      const fallbackUrl = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 
-      // Seamless tile provider: uses MapTiler dark layer (active in .env) or Esri Dark Gray (no watermark)
-      let tileUrl = '';
-      let subdomains = 'abc';
-
-      if (mapTilerKey) {
-        tileUrl = `https://api.maptiler.com/maps/basic-v2-dark/{z}/{x}/{y}.png?key=${encodeURIComponent(mapTilerKey)}`;
-      } else if (cartoKey) {
-        tileUrl = `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoKey)}`;
-        subdomains = 'abcd';
-      } else {
-        tileUrl = 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
-      }
-
-      L.tileLayer(tileUrl, {
-        maxZoom: 19,
-        subdomains: subdomains,
+      const tileLayer = L.tileLayer(primaryUrl, {
+        maxZoom: 16,
       }).addTo(map);
+      L.tileLayer(labelsUrl, {
+        maxZoom: 16,
+        opacity: 0.85,
+      }).addTo(map);
+
+      let swappedFallback = false;
+      tileLayer.on('tileerror', () => {
+        if (!swappedFallback) {
+          swappedFallback = true;
+          tileLayer.setUrl(fallbackUrl);
+        }
+      });
 
       mapInstanceRef.current = map;
     }
@@ -123,13 +122,14 @@ export function RouteMap({
       }
     });
 
-    // Draw route polyline with cyan neon glow
-    if (latLngs.length > 1) {
-      polylineRef.current = L.polyline(latLngs, {
+    // Draw real Geoapify road route geometry when available, else sequential pin polyline
+    const polyPoints = Array.isArray(routeGeometry) && routeGeometry.length > 1 ? routeGeometry : latLngs;
+    if (polyPoints.length > 1) {
+      polylineRef.current = L.polyline(polyPoints, {
         color: '#06b6d4',
         weight: 3.5,
         opacity: 0.85,
-        dashArray: '8, 8',
+        dashArray: Array.isArray(routeGeometry) && routeGeometry.length > 1 ? undefined : '8, 8',
       }).addTo(map);
     }
 
@@ -137,7 +137,7 @@ export function RouteMap({
     if (latLngs.length > 0) {
       map.fitBounds(latLngs, { padding: [40, 40], maxZoom: 13 });
     }
-  }, [activities]);
+  }, [activities, routeGeometry]);
 
   // Center on selected activity when clicked in timeline
   useEffect(() => {

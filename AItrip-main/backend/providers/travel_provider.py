@@ -27,8 +27,15 @@ from datetime import datetime, timezone
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel, Field
 
+from decimal import Decimal
 from dotenv import load_dotenv
 from backend.providers.frankfurter import FrankfurterCurrencyProvider
+from backend.providers.apish import (
+    ApishFlightsProvider,
+    ApishHotelsProvider,
+    is_apish_flights_enabled,
+    is_apish_hotels_enabled,
+)
 
 load_dotenv()
 logger = logging.getLogger("travel_provider")
@@ -62,13 +69,18 @@ IATA_MAP: Dict[str, str] = {
 def resolve_iata(name: str, fallback: str = "DEL") -> str:
     if not name:
         return fallback
-    clean = name.strip().lower()
+    raw = name.strip()
+    if len(raw) == 3 and raw.isalpha() and raw.isupper():
+        return raw
+    clean = raw.lower()
+    if clean in IATA_MAP:
+        return IATA_MAP[clean]
+    for city, code in IATA_MAP.items():
+        if city in clean:
+            return code
     if len(clean) == 3 and clean.isalpha():
         return clean.upper()
-    for city, code in IATA_MAP.items():
-        if city in clean or clean in city:
-            return code
-    alphanumeric = "".join([c for c in name.upper() if c.isalnum()])
+    alphanumeric = "".join([c for c in raw.upper() if c.isalnum()])
     return alphanumeric[:3] if len(alphanumeric) >= 3 else fallback
 
 
@@ -111,7 +123,8 @@ async def request_with_backoff(
 class FlightOfferItem(BaseModel):
     id: str
     raw_offer_id: Optional[str] = None
-    provider: str  # "duffel", "amadeus", "corridor_estimator"
+    select_token: Optional[str] = None
+    provider: str  # "apish_google_flights", "duffel", "amadeus", "external_search"
     airline: str
     airline_code: str
     flight_number: str
@@ -120,17 +133,24 @@ class FlightOfferItem(BaseModel):
     destination_code: str
     destination_name: str
     departure_date: Optional[str] = None
+    arrival_date: Optional[str] = None
     return_date: Optional[str] = None
     departure_time: str
     arrival_time: str
     return_departure_time: Optional[str] = None
     return_arrival_time: Optional[str] = None
     duration: str
+    duration_minutes: Optional[int] = None
     stops: int = 0
+    layovers: List[Dict[str, Any]] = Field(default_factory=list)
+    segments: List[Dict[str, Any]] = Field(default_factory=list)
     cabin_class: str = "economy"
-    aircraft: str = "Commercial Narrowbody"
+    aircraft: str = "Commercial Aircraft"
     baggage: Optional[str] = None
-    price_inr: float
+    emissions_kg: Optional[float] = None
+    price_inr: float  # Per-passenger INR when known, or 0.0 when unavailable
+    total_price_inr: Optional[float] = None  # Total INR for all travelers when returned by supplier
+    price_is_total_all_passengers: bool = False
     original_amount: Optional[float] = None
     original_currency: str = "INR"
     currency: str = "INR"
@@ -140,26 +160,40 @@ class FlightOfferItem(BaseModel):
     requires_revalidation: bool = True
     expires_at: Optional[str] = None
     booking_url: Optional[str] = None
-    data_provenance: str = "ESTIMATED_CORRIDOR"  # "LIVE_API", "ESTIMATED_CORRIDOR"
+    data_provenance: str = "UNAVAILABLE_EXTERNAL_SEARCH"
+    price_insight: Optional[str] = None
+    selection_reason: Optional[str] = None
+    retrieved_at: Optional[str] = None
     unavailable_reason: Optional[str] = None
     cancellation_terms: str = "Verify exact airline fare rules & baggage terms on checkout provider."
 
 
 class HotelOfferItem(BaseModel):
     id: str
-    provider: str  # "duffel_stays", "geoapify_places", "external_directory"
+    provider: str  # "apish_booking_com", "duffel_stays", "geoapify_places", "external_directory"
     name: str
     address: str
     latitude: float
     longitude: float
     star_rating: Optional[float] = None
-    nightly_price_inr: float
-    total_price_inr: float
+    review_score: Optional[float] = None
+    review_count: Optional[int] = None
+    distance_text: Optional[str] = None
+    base_price_inr: float = 0.0
+    taxes_inr: float = 0.0
+    taxes_known: bool = False
+    nightly_price_inr: float = 0.0
+    total_price_inr: float = 0.0
+    nights: Optional[int] = None
     checkin_date: str
     checkout_date: str
     guests: int = 2
     rooms: int = 1
-    room_type: str = "Standard / Boutique Room (Estimated Tier)"
+    room_type: str = "Verify Room Types on Provider"
+    meal_plan: Optional[str] = None
+    free_cancellation: Optional[bool] = None
+    room_availability_verified: bool = False
+    room_options: List[Dict[str, Any]] = Field(default_factory=list)
     amenities: List[str] = Field(default_factory=list)
     cancellation_policy: str = "Check exact property cancellation policy on provider site before booking."
     image_url: Optional[str] = None
@@ -168,8 +202,10 @@ class HotelOfferItem(BaseModel):
     is_bookable_api: bool = False
     booking_mode: str = "external_checkout"
     booking_url: Optional[str] = None
-    data_provenance: str = "GEOAPIFY_VERIFIED"  # "LIVE_API", "GEOAPIFY_VERIFIED", "EXTERNAL_SEARCH_ONLY"
-    rate_disclaimer: str = "Property identity & coordinates verified via Geoapify GIS; nightly rate is a tier estimate."
+    data_provenance: str = "GEOAPIFY_DISCOVERY_ONLY"
+    selection_reason: Optional[str] = None
+    retrieved_at: Optional[str] = None
+    rate_disclaimer: str = "Real property identity/location; live room rates unavailable unless pricing API verified."
 
 
 def get_provider_capabilities() -> Dict[str, Any]:
@@ -181,6 +217,7 @@ def get_provider_capabilities() -> Dict[str, Any]:
     )
     duffel_is_sandbox = duffel_token.startswith("duffel_test_") if duffel_configured else False
     amadeus_configured = bool(_env("AMADEUS_CLIENT_ID") and _env("AMADEUS_CLIENT_SECRET"))
+    apish_configured = bool(_env("APISH_KEY"))
     geoapify_configured = bool(_env("GEOAPIFY_API_KEY") or _env("VITE_GEOAPIFY_API_KEY"))
     maptiler_configured = bool(_env("MAPTILER_API_KEY") or _env("VITE_MAPTILER_API_KEY"))
     groq_configured = bool(_env("GROQ_API_KEY"))
@@ -188,13 +225,19 @@ def get_provider_capabilities() -> Dict[str, Any]:
     booking_demand_configured = bool(_env("BOOKING_DEMAND_API_KEY"))
 
     return {
+        "apish": {
+            "configured": apish_configured,
+            "flightsEnabled": is_apish_flights_enabled(),
+            "hotelsEnabled": is_apish_hotels_enabled(),
+            "mode": "live_read_only" if apish_configured else "unconfigured",
+        },
         "duffel": {
             "configured": duffel_configured,
             "mode": "sandbox" if duffel_is_sandbox else ("production" if duffel_configured else "unconfigured"),
             "productionEnabled": _env("ALLOW_DUFFEL_PRODUCTION_BOOKING").lower() == "true",
         },
         "amadeus": {"configured": amadeus_configured, "mode": "test" if amadeus_configured else "unconfigured"},
-        "geoapify": {"configured": geoapify_configured, "scope": "POIs & Property Discovery Only (not room inventory)"},
+        "geoapify": {"configured": geoapify_configured, "places": geoapify_configured, "routing": geoapify_configured, "scope": "POIs, Property Discovery & Road Routing (not room inventory)"},
         "bookingDemandApi": {"configured": booking_demand_configured, "note": "Requires approved partner credentials"},
         "maptiler": {"configured": maptiler_configured},
         "groq": {"configured": groq_configured},
@@ -626,22 +669,6 @@ class GeoapifyHotelProvider:
                 except Exception:
                     nights = 4
 
-                tier_rates = {
-                    "Luxury (5-Star & Premium)": (8500.0, 5.0, "Luxury Suite (Tier Estimate)"),
-                    "Ultra Luxury Heritage": (9500.0, 5.0, "Heritage Suite (Tier Estimate)"),
-                    "Comfort (Curated Boutique)": (4200.0, 4.0, "Deluxe Room (Tier Estimate)"),
-                    "Budget-Friendly (Smart Value)": (1950.0, 3.0, "Standard Room (Tier Estimate)"),
-                    "Backpacker / Value": (1600.0, 3.0, "Value Room (Tier Estimate)"),
-                }
-                base_rate, def_stars, def_room = tier_rates.get(tier, (3800.0, 4.0, "Boutique Room (Tier Estimate)"))
-
-                unsplash_photos = [
-                    "https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1000&q=80",
-                    "https://images.unsplash.com/photo-1582719508461-905c673771fd?auto=format&fit=crop&w=1000&q=80",
-                    "https://images.unsplash.com/photo-1590490360182-c33d57733427?auto=format&fit=crop&w=1000&q=80",
-                    "https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80",
-                ]
-
                 for idx, feat in enumerate(features):
                     props = feat.get("properties", {})
                     name = props.get("name")
@@ -653,17 +680,9 @@ class GeoapifyHotelProvider:
                     phone = props.get("contact", {}).get("phone")
                     website = props.get("website")
 
-                    stars = float(props.get("stars", def_stars))
-                    var_factor = 1.0 + ((idx % 5) - 2) * 0.08
-                    nightly = round(base_rate * rooms * var_factor, -1)
-                    total = round(nightly * nights)
-
+                    stars = float(props["stars"]) if props.get("stars") is not None else None
                     encoded_query = urllib.parse.quote(f"{name} {destination_name}")
                     booking_search_url = f"https://www.google.com/travel/hotels?q={encoded_query}&dates={checkin_date}%2C{checkout_date}"
-
-                    amenities = ["High-Speed Wi-Fi", "Air Conditioning", "Daily Housekeeping"]
-                    if stars >= 4.0:
-                        amenities.extend(["Complimentary Breakfast", "Concierge Support"])
 
                     hotels.append(
                         HotelOfferItem(
@@ -674,22 +693,27 @@ class GeoapifyHotelProvider:
                             latitude=h_lat,
                             longitude=h_lng,
                             star_rating=stars,
-                            nightly_price_inr=nightly,
-                            total_price_inr=total,
+                            base_price_inr=0.0,
+                            taxes_inr=0.0,
+                            taxes_known=False,
+                            nightly_price_inr=0.0,
+                            total_price_inr=0.0,
+                            nights=nights,
                             checkin_date=checkin_date,
                             checkout_date=checkout_date,
                             guests=guests,
                             rooms=rooms,
-                            room_type=def_room,
-                            amenities=amenities,
-                            image_url=unsplash_photos[idx % len(unsplash_photos)],
+                            room_type="Live room rates unavailable (Geoapify GIS discovery only)",
+                            amenities=[],
+                            image_url=None,
                             contact_phone=phone,
                             is_live_rate=False,
+                            room_availability_verified=False,
                             is_bookable_api=False,
                             booking_mode="external_checkout",
                             booking_url=website or booking_search_url,
-                            data_provenance="GEOAPIFY_VERIFIED",
-                            rate_disclaimer="Real property verified via Geoapify GIS. Nightly price is a tier estimate; live room inventory and booking occur on external hotel platforms.",
+                            data_provenance="GEOAPIFY_DISCOVERY_ONLY",
+                            rate_disclaimer="Real property name and location verified via Geoapify GIS; live room availability, taxes, and stay totals require hotel pricing API.",
                         )
                     )
         except Exception as e:
@@ -708,11 +732,74 @@ class UnifiedTravelService:
         passengers: int = 1,
         cabin_class: str = "economy",
         return_date: Optional[str] = None,
+        max_price_inr: Optional[Decimal] = None,
     ) -> List[FlightOfferItem]:
         orig_code = resolve_iata(origin, "HYD")
         dest_code = resolve_iata(destination, "DEL")
 
-        # 1. Try Duffel Flights API v2 if configured
+        # 1. Try API.SH Google Flights API when APISH_KEY & APISH_FLIGHTS_ENABLED=true
+        apish_meta: Dict[str, Any] = {}
+        if is_apish_flights_enabled():
+            apish_offers, apish_meta = await ApishFlightsProvider.search_flights(
+                origin_iata=orig_code,
+                dest_iata=dest_code,
+                origin_name=origin,
+                dest_name=destination,
+                departure_date=departure_date,
+                return_date=return_date,
+                passengers=passengers,
+                cabin_class=cabin_class,
+                max_price_inr=max_price_inr,
+            )
+            if apish_offers:
+                logger.info(f"Retrieved {len(apish_offers)} live flight offers from API.SH ({orig_code} -> {dest_code}).")
+                return [
+                    FlightOfferItem(
+                        id=o["id"],
+                        select_token=o.get("select_token"),
+                        provider=o["provider"],
+                        airline=o["airline"],
+                        airline_code=o["airline_code"],
+                        flight_number=o["flight_number"],
+                        origin_code=o["origin_code"],
+                        origin_name=o["origin_name"],
+                        destination_code=o["destination_code"],
+                        destination_name=o["destination_name"],
+                        departure_date=o.get("departure_date"),
+                        arrival_date=o.get("arrival_date"),
+                        return_date=o.get("return_date"),
+                        departure_time=o["departure_time"],
+                        arrival_time=o["arrival_time"],
+                        duration=o["duration"],
+                        duration_minutes=o.get("duration_minutes"),
+                        stops=o["stops"],
+                        layovers=o.get("layovers", []),
+                        segments=o.get("segments", []),
+                        cabin_class=o["cabin_class"],
+                        aircraft=o["aircraft"],
+                        baggage=o.get("baggage"),
+                        emissions_kg=o.get("emissions_kg"),
+                        price_inr=o["price_inr"],
+                        total_price_inr=o["total_price_inr"],
+                        price_is_total_all_passengers=True,
+                        original_amount=o["total_price_inr"],
+                        original_currency=o["currency"],
+                        currency=o["currency"],
+                        is_live_api=True,
+                        is_bookable_api=False,
+                        booking_mode="external_checkout",
+                        requires_revalidation=False,
+                        booking_url=o["booking_url"],
+                        data_provenance="API_SH_LIVE",
+                        price_insight=o.get("price_insight"),
+                        selection_reason=o.get("selection_reason"),
+                        retrieved_at=o.get("retrieved_at"),
+                        cancellation_terms="Live fare from Google Flights via API.SH. Complete reservation externally on carrier / Google Flights.",
+                    )
+                    for o in apish_offers
+                ]
+
+        # 2. Try Duffel Flights API v2 if configured
         duffel_offers = await DuffelFlightsProvider.search_flight_offers(
             orig_code, dest_code, departure_date, return_date, passengers, cabin_class
         )
@@ -720,7 +807,7 @@ class UnifiedTravelService:
             logger.info(f"Retrieved {len(duffel_offers)} live flight offers from Duffel API.")
             return duffel_offers
 
-        # 2. Try Amadeus Flight Offers API v2 if configured
+        # 3. Try Amadeus Flight Offers API v2 if configured
         amadeus_offers = await AmadeusFlightProvider.search_flight_offers(
             orig_code, dest_code, departure_date, return_date, passengers
         )
@@ -728,34 +815,38 @@ class UnifiedTravelService:
             logger.info(f"Retrieved {len(amadeus_offers)} live flight offers from Amadeus API.")
             return amadeus_offers
 
-        # 3. Transparent Fallback: NO invented live flight numbers or fake availability.
-        #    Returns a structured ESTIMATED_CORRIDOR planning guide directing users to verified search portals.
-        logger.info(f"Live flight API credentials absent/unavailable; returning honest ESTIMATED_CORRIDOR for {orig_code} -> {dest_code}.")
+        # 4. Honest Unavailable State: NEVER fabricate fares, flight numbers, or availability.
+        reason_detail = (
+            apish_meta.get("error")
+            or ("No live flights returned on selected route/dates." if apish_meta.get("no_results") else "Live flight API unavailable or unconfigured.")
+        )
+        logger.info(f"No live flights available for {orig_code} -> {dest_code}: {reason_detail}")
         google_url = f"https://www.google.com/travel/flights?q=Flights%20to%20{dest_code}%20from%20{orig_code}%20on%20{departure_date}"
-        mmt_url = f"https://www.makemytrip.com/flight/search?itinerary={orig_code}-{dest_code}-{departure_date.replace('-', '/')}&tripType=O"
 
         return [
             FlightOfferItem(
-                id=f"corridor-{orig_code}-{dest_code}-eco",
-                provider="corridor_estimator",
-                airline=f"Estimated Air Corridor ({orig_code} → {dest_code})",
+                id=f"unavailable-{orig_code}-{dest_code}",
+                provider="external_search",
+                airline=f"No Automated Flight Offer ({orig_code} → {dest_code})",
                 airline_code=orig_code[:2],
-                flight_number="ESTIMATED-CORRIDOR",
+                flight_number="UNAVAILABLE",
                 origin_code=orig_code,
                 origin_name=origin,
                 destination_code=dest_code,
                 destination_name=destination,
                 departure_date=departure_date,
                 return_date=return_date,
-                departure_time="Check Live Schedule",
-                arrival_time="Check Live Schedule",
-                duration="Approx. 2h–3h (Route Estimate)",
+                departure_time="Unavailable",
+                arrival_time="Unavailable",
+                duration="Unavailable",
                 stops=0,
                 cabin_class=cabin_class,
-                aircraft="Not live-assigned (External Search Required)",
-                baggage="Verify on airline / Google Flights",
-                price_inr=4500.0,
-                original_amount=4500.0,
+                aircraft="Unavailable",
+                baggage="Verify on Google Flights / Airline",
+                price_inr=0.0,
+                total_price_inr=0.0,
+                price_is_total_all_passengers=True,
+                original_amount=None,
                 original_currency="INR",
                 currency="INR",
                 is_live_api=False,
@@ -763,42 +854,10 @@ class UnifiedTravelService:
                 booking_mode="external_checkout",
                 requires_revalidation=False,
                 booking_url=google_url,
-                data_provenance="ESTIMATED_CORRIDOR",
-                unavailable_reason="Duffel/Amadeus live API credentials are not configured in backend .env. Use verified external search links below for real-time schedules and fares.",
-                cancellation_terms="Estimated planning allowance only — verify live fares on Google Flights or MakeMyTrip.",
-            ),
-            FlightOfferItem(
-                id=f"corridor-{orig_code}-{dest_code}-alt",
-                provider="corridor_estimator",
-                airline=f"MakeMyTrip Live Search ({orig_code} → {dest_code})",
-                airline_code=dest_code[:2],
-                flight_number="EXTERNAL-SEARCH",
-                origin_code=orig_code,
-                origin_name=origin,
-                destination_code=dest_code,
-                destination_name=destination,
-                departure_date=departure_date,
-                return_date=return_date,
-                departure_time="Live Portal",
-                arrival_time="Live Portal",
-                duration="Multi-Carrier Search",
-                stops=0,
-                cabin_class=cabin_class,
-                aircraft="Multiple Carriers",
-                baggage="Depends on selected fare",
-                price_inr=4200.0,
-                original_amount=4200.0,
-                original_currency="INR",
-                currency="INR",
-                is_live_api=False,
-                is_bookable_api=False,
-                booking_mode="external_checkout",
-                requires_revalidation=False,
-                booking_url=mmt_url,
-                data_provenance="ESTIMATED_CORRIDOR",
-                unavailable_reason="Estimated corridor rate; live fares fetched on external provider site.",
-                cancellation_terms="Purchase completed externally on MakeMyTrip.",
-            ),
+                data_provenance="UNAVAILABLE_EXTERNAL_SEARCH",
+                unavailable_reason=f"{reason_detail} Check verified external airline search portals.",
+                cancellation_terms="No fare retrieved — check Google Flights or MakeMyTrip directly.",
+            )
         ]
 
     @classmethod
@@ -812,7 +871,65 @@ class UnifiedTravelService:
         guests: int = 2,
         rooms: int = 1,
         tier: str = "Comfort (Curated Boutique)",
+        max_hotel_budget_inr: Optional[Decimal] = None,
     ) -> List[HotelOfferItem]:
+        # 1. Try API.SH Booking.com Search + Date-Specific Hotel Rooms
+        if is_apish_hotels_enabled():
+            apish_hotels, _ = await ApishHotelsProvider.search_hotels(
+                destination_name=destination_name,
+                lat=lat,
+                lng=lng,
+                checkin_date=checkin_date,
+                checkout_date=checkout_date,
+                guests=guests,
+                rooms=rooms,
+                tier=tier,
+                max_hotel_budget_inr=max_hotel_budget_inr,
+            )
+            if apish_hotels:
+                logger.info(f"Retrieved {len(apish_hotels)} Booking.com properties via API.SH for {destination_name}.")
+                return [
+                    HotelOfferItem(
+                        id=h["id"],
+                        provider=h["provider"],
+                        name=h["name"],
+                        address=h["address"],
+                        latitude=h["latitude"],
+                        longitude=h["longitude"],
+                        star_rating=h.get("star_rating"),
+                        review_score=h.get("review_score"),
+                        review_count=h.get("review_count"),
+                        distance_text=h.get("distance_text"),
+                        base_price_inr=h["base_price_inr"],
+                        taxes_inr=h["taxes_inr"],
+                        taxes_known=h["taxes_known"],
+                        nightly_price_inr=h["nightly_price_inr"],
+                        total_price_inr=h["total_price_inr"],
+                        nights=h.get("nights"),
+                        checkin_date=h["checkin_date"],
+                        checkout_date=h["checkout_date"],
+                        guests=h["guests"],
+                        rooms=h["rooms"],
+                        room_type=h["room_type"],
+                        meal_plan=h.get("meal_plan"),
+                        free_cancellation=h.get("free_cancellation"),
+                        room_availability_verified=bool(h.get("room_availability_verified")),
+                        room_options=h.get("room_options", []),
+                        amenities=h.get("amenities", []),
+                        cancellation_policy=h["cancellation_policy"],
+                        image_url=h.get("image_url"),
+                        is_live_rate=bool(h.get("is_live_rate")),
+                        is_bookable_api=False,
+                        booking_mode="external_checkout",
+                        booking_url=h["booking_url"],
+                        data_provenance=h["data_provenance"],
+                        retrieved_at=h.get("retrieved_at"),
+                        rate_disclaimer=h["rate_disclaimer"],
+                    )
+                    for h in apish_hotels
+                ]
+
+        # 2. Geoapify real GIS property discovery fallback (NO invented prices)
         geo_hotels = await GeoapifyHotelProvider.search_hotels(
             destination_name, lat, lng, checkin_date, checkout_date, guests, rooms, tier, limit=8
         )
@@ -822,26 +939,30 @@ class UnifiedTravelService:
         google_hotels = f"https://www.google.com/travel/hotels?q={urllib.parse.quote('Hotels in ' + destination_name)}&dates={checkin_date}%2C{checkout_date}"
         return [
             HotelOfferItem(
-                id=f"search-hotel-{destination_name.lower()[:4]}",
+                id=f"unavailable-hotel-{destination_name.lower()[:4]}",
                 provider="external_directory",
-                name=f"Live Hotel Search — {destination_name}",
-                address=f"{destination_name} City Center",
+                name=f"No Verified Room Inventory — {destination_name}",
+                address=f"{destination_name}",
                 latitude=lat,
                 longitude=lng,
                 star_rating=None,
-                nightly_price_inr=3800.0,
-                total_price_inr=11400.0,
+                base_price_inr=0.0,
+                taxes_inr=0.0,
+                taxes_known=False,
+                nightly_price_inr=0.0,
+                total_price_inr=0.0,
                 checkin_date=checkin_date,
                 checkout_date=checkout_date,
                 guests=guests,
                 rooms=rooms,
-                room_type="Verify Live Room Types on Google Hotels / Booking.com",
-                amenities=["Location Search Active"],
+                room_type="Live room rates unavailable — check Booking.com / Google Hotels",
+                amenities=[],
                 is_live_rate=False,
+                room_availability_verified=False,
                 is_bookable_api=False,
                 booking_mode="external_checkout",
                 booking_url=google_hotels,
-                data_provenance="EXTERNAL_SEARCH_ONLY",
-                rate_disclaimer="No automated hotel inventory API returned listings for these coordinates; search externally via Google Hotels or Booking.com.",
+                data_provenance="UNAVAILABLE_EXTERNAL_SEARCH",
+                rate_disclaimer="No automated hotel room pricing API returned offers; verify availability and rates externally.",
             )
         ]

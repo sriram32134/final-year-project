@@ -91,14 +91,20 @@ export function TransportView({
       ];
 
   const activeFlight = flightOffers[selectedOfferIndex] || flightOffers[0];
-  const isLiveOffer = Boolean(activeFlight.is_live_api || activeFlight.data_provenance === 'LIVE_API');
+  const isLiveOffer = Boolean(activeFlight.is_live_api || ['API_SH_LIVE', 'LIVE_API'].includes(activeFlight.data_provenance));
 
   const travelers = Number(trip?.travelers || 2);
-  const totalFlightCost = (activeFlight.price_inr || flight?.pricePerPerson || 4500) * travelers;
-  const hotelNightly = hotel?.nightlyRateINR || hotel?.estimatedCostPerNight || 3800;
+  const totalFlightCost = isLiveOffer
+    ? (
+        activeFlight.price_is_total_all_passengers && activeFlight.total_price_inr
+          ? Number(activeFlight.total_price_inr)
+          : Number(activeFlight.price_inr || flight?.pricePerPerson || 0) * travelers
+      )
+    : Number(flight?.totalFlightPriceINR ?? 0);
+  const hotelTotal = hotel?.totalPriceINR ? Number(hotel.totalPriceINR) : 0;
   const tripDays = Number(trip?.durationDays || 4);
-  const hotelNights = Math.max(1, tripDays - 1);
-  const totalHotelCost = hotelNightly * hotelNights;
+  const hotelNights = Math.max(1, Number(hotel?.nights || tripDays - 1));
+  const totalHotelCost = hotel?.isLiveRate ? hotelTotal : 0;
   const totalBookingsCost = totalFlightCost + totalHotelCost;
   const totalBudget = Number(budget?.total || trip?.budget?.total || 40000);
   const remainingForExperiences = totalBudget - totalBookingsCost;
@@ -133,11 +139,11 @@ export function TransportView({
             <Info className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
             <div>
               <div className="font-mono font-bold text-amber-300 uppercase">
-                ESTIMATED CORRIDOR MODE — LIVE AIRLINE KEYS NOT CONFIGURED
+                LIVE FLIGHT FARES UNAVAILABLE — EXTERNAL PORTAL SEARCH ACTIVE
               </div>
               <p className="text-slate-300 mt-1">
                 {activeFlight.unavailable_reason ||
-                  'Duffel / Amadeus credentials are not active in backend .env. AITrip refuses to fabricate live airline seat inventory — showing estimated budget corridors plus verified HTTPS deep links to Google Flights, MakeMyTrip, and ixigo.'}
+                  'No live airline fare was returned for these dates/airports. AITrip refuses to invent flight fares — use verified HTTPS deep links to Google Flights, MakeMyTrip, and ixigo.'}
               </p>
             </div>
           </div>
@@ -192,15 +198,23 @@ export function TransportView({
 
         <div className="pt-6 border-t border-white/10 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs font-mono">
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5">
-            <div className="text-slate-400 text-[10px] uppercase">TRANSIT ({travelers} TRAVELERS)</div>
-            <div className="font-bold text-white text-base mt-0.5">₹{totalFlightCost.toLocaleString('en-IN')}</div>
-            <div className="text-[10px] text-cyan-300 mt-0.5">{isLiveOffer ? 'Live API Quote' : 'Estimated Allowance'}</div>
+            <div className="text-slate-400 text-[10px] uppercase">FLIGHT TOTAL ({travelers} TRAVELERS)</div>
+            <div className="font-bold text-white text-base mt-0.5">
+              {totalFlightCost > 0 ? `₹${totalFlightCost.toLocaleString('en-IN')}` : 'Unavailable'}
+            </div>
+            <div className="text-[10px] text-cyan-300 mt-0.5">
+              {isLiveOffer ? `Live Fare (${activeFlight.provider || 'API.SH'})` : 'Verify Live Airline Search'}
+            </div>
           </div>
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5">
-            <div className="text-slate-400 text-[10px] uppercase">STAY ESTIMATE ({hotelNights} NIGHTS)</div>
-            <div className="font-bold text-white text-base mt-0.5">₹{totalHotelCost.toLocaleString('en-IN')}</div>
+            <div className="text-slate-400 text-[10px] uppercase">STAY TOTAL ({hotelNights} NIGHTS)</div>
+            <div className="font-bold text-white text-base mt-0.5">
+              {totalHotelCost > 0 ? `₹${totalHotelCost.toLocaleString('en-IN')}` : 'Unavailable'}
+            </div>
             <div className="text-[10px] text-purple-300 mt-0.5">
-              {hotel?.isLiveRate ? 'Live Hotel Rate' : 'Geoapify GIS + Tier Estimate'}
+              {hotel?.isLiveRate
+                ? (hotel?.taxesKnown ? `Incl. ₹${Number(hotel.taxesINR || 0).toLocaleString('en-IN')} taxes/fees` : 'Excludes unverified taxes')
+                : 'Geoapify GIS Discovery Only'}
             </div>
           </div>
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5">
@@ -210,14 +224,14 @@ export function TransportView({
             </div>
             <div className="text-[10px] text-slate-300 mt-0.5">
               {remainingForExperiences >= 0
-                ? `₹${remainingForExperiences.toLocaleString('en-IN')} left for dining & sights`
+                ? `₹${remainingForExperiences.toLocaleString('en-IN')} headroom remaining`
                 : `Deficit of ₹${Math.abs(remainingForExperiences).toLocaleString('en-IN')} flagged`}
             </div>
           </div>
           <div className="p-3.5 rounded-2xl bg-white/5 border border-white/5">
             <div className="text-slate-400 text-[10px] uppercase">RESERVATION STATE</div>
             <div className="font-bold text-cyan-300 text-sm mt-1">{flightState}</div>
-            <div className="text-[10px] text-slate-400 mt-0.5">No unapproved auto-booking</div>
+            <div className="text-[10px] text-slate-400 mt-0.5">External handoff • Zero fake PNR</div>
           </div>
         </div>
       </div>
@@ -336,7 +350,7 @@ export function TransportView({
               <Compass className="w-4 h-4" />
               <span>RETRIEVED OPTIONS ({flightOffers.length})</span>
             </span>
-            <span className="text-slate-400">Provenance: {isLiveOffer ? 'Duffel / Amadeus API' : 'Estimated Corridor Search'}</span>
+            <span className="text-slate-400">Provenance: {isLiveOffer ? 'API.SH / Live Supplier' : 'External Portal Search'}</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {flightOffers.map((offer, idx) => (
@@ -349,10 +363,16 @@ export function TransportView({
               >
                 <div>
                   <div className="text-sm font-bold text-white">{offer.airline} • {offer.flight_number}</div>
-                  <div className="text-xs font-mono text-slate-400">{offer.departure_time} ➔ {offer.arrival_time} • {offer.duration}</div>
+                  <div className="text-xs font-mono text-slate-400">
+                    {offer.departure_time} ➔ {offer.arrival_time} • {offer.duration} • {offer.stops === 0 ? 'Nonstop' : `${offer.stops} stop(s)`}
+                  </div>
                 </div>
                 <div className="text-right font-mono">
-                  <div className="text-sm font-black text-emerald-400">₹{offer.price_inr?.toLocaleString('en-IN')}</div>
+                  <div className="text-sm font-black text-emerald-400">
+                    {Number(offer.total_price_inr ?? offer.price_inr ?? 0) > 0
+                      ? `₹${Number(offer.total_price_inr ?? offer.price_inr).toLocaleString('en-IN')}`
+                      : 'Unavailable'}
+                  </div>
                   <div className="text-[10px] text-cyan-300">{idx === selectedOfferIndex ? '✓ Selected' : 'Select'}</div>
                 </div>
               </div>
@@ -379,7 +399,9 @@ export function TransportView({
                 <div className="text-xs text-slate-400">{alt.note}</div>
                 <div className="pt-2 border-t border-white/10 flex justify-between text-xs font-mono">
                   <span className="text-slate-400">{alt.estimatedDuration}</span>
-                  <span className="text-emerald-400 font-bold">~₹{Number(alt.totalForGroupINR).toLocaleString('en-IN')}</span>
+                  <span className={alt.totalForGroupINR != null ? 'text-emerald-400 font-bold' : 'text-amber-300 font-bold'}>
+                    {alt.totalForGroupINR != null ? `₹${Number(alt.totalForGroupINR).toLocaleString('en-IN')}` : 'Check Operator Fare'}
+                  </span>
                 </div>
               </div>
             ))}
@@ -397,10 +419,23 @@ export function TransportView({
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-mono text-purple-400 font-bold uppercase">GEOAPIFY GIS HOTEL DISCOVERY</span>
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-amber-500/15 text-amber-300 border border-amber-400/30">
-                    {hotel.isLiveRate ? 'LIVE_RATE' : 'TIER ESTIMATE (Verify Live Tariff)'}
+                  <span className="text-xs font-mono text-purple-400 font-bold uppercase">
+                    {hotel.isLiveRate ? 'BOOKING.COM VERIFIED STAY' : 'HOTEL LOCATION DISCOVERY'}
                   </span>
+                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase border ${
+                    hotel.isLiveRate
+                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
+                      : 'bg-amber-500/15 text-amber-300 border-amber-400/30'
+                  }`}>
+                    {hotel.isLiveRate
+                      ? `TOTAL STAY: ₹${Number(hotel.totalPriceINR || 0).toLocaleString('en-IN')}${hotel.taxesKnown ? ' INCL. TAXES' : ''}`
+                      : 'RATE UNAVAILABLE (Check Provider)'}
+                  </span>
+                  {hotel.reviewScore && (
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                      {hotel.reviewScore}/10 Score
+                    </span>
+                  )}
                   {isHotelConfirmed && (
                     <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase bg-emerald-500/20 text-emerald-300">
                       REF: {hotelRef}
@@ -433,12 +468,21 @@ export function TransportView({
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-5 relative rounded-2xl overflow-hidden border border-white/10 h-60">
-              <img
-                src={hotel.image || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=1200&q=80'}
-                alt={hotel.name}
-                className="w-full h-full object-cover"
-              />
+            <div className="lg:col-span-5 relative rounded-2xl overflow-hidden border border-white/10 h-60 bg-gradient-to-br from-slate-900 via-indigo-950/60 to-purple-950/50">
+              {hotel.image ? (
+                <img
+                  src={hotel.image}
+                  alt={hotel.name}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center">
+                  <Hotel className="w-12 h-12 text-purple-300/70 mb-2" />
+                  <span className="text-[11px] font-mono uppercase tracking-wider text-slate-400">
+                    {hotel.provenance === 'API_SH_LIVE' ? 'Booking.com Verified Property' : 'Geoapify GIS Verified Property'}
+                  </span>
+                </div>
+              )}
               <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent flex flex-col justify-end p-4">
                 <div className="text-white text-sm font-bold flex items-center gap-1.5">
                   <MapPin className="w-4 h-4 text-cyan-400 shrink-0" />
@@ -459,10 +503,28 @@ export function TransportView({
                 <p className="text-xs sm:text-sm text-slate-200 leading-relaxed font-sans">
                   {hotel.selectionRationale || hotel.disclaimer}
                 </p>
+                {hotel.roomName && (
+                  <div className="text-xs font-mono text-purple-200 pt-1">
+                    Room: <span className="font-bold">{hotel.roomName}</span>
+                    {hotel.taxesINR > 0 && ` • Taxes: ₹${Number(hotel.taxesINR).toLocaleString('en-IN')}`}
+                  </div>
+                )}
               </div>
 
               <div className="flex flex-wrap gap-2">
-                {(hotel.amenities || ['Wi-Fi', 'Breakfast']).map((amenity, idx) => (
+                {hotel.mealPlan && (
+                  <span className="px-3 py-1 rounded-full text-[11px] font-mono bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 flex items-center gap-1">
+                    <Check className="w-3 h-3 text-emerald-400" />
+                    <span>{hotel.mealPlan}</span>
+                  </span>
+                )}
+                {hotel.cancellationType && (
+                  <span className="px-3 py-1 rounded-full text-[11px] font-mono bg-cyan-500/15 border border-cyan-400/30 text-cyan-300 flex items-center gap-1">
+                    <Check className="w-3 h-3 text-cyan-400" />
+                    <span>{hotel.cancellationType}</span>
+                  </span>
+                )}
+                {(hotel.amenities || []).map((amenity, idx) => (
                   <span key={idx} className="px-3 py-1 rounded-full text-[11px] font-mono bg-white/5 border border-white/10 text-slate-300 flex items-center gap-1">
                     <Check className="w-3 h-3 text-cyan-400" />
                     <span>{amenity}</span>

@@ -14,6 +14,7 @@ import sys
 import os
 import unittest
 import asyncio
+from unittest.mock import patch, AsyncMock, MagicMock
 
 # Add project root to sys.path
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
@@ -46,6 +47,85 @@ class TestFullAITripSuite(unittest.IsolatedAsyncioTestCase):
     def setUpClass(cls):
         from backend.database import init_db
         init_db()
+        cls._apish_patch = patch(
+            "backend.providers.apish._ApishClient.get_json",
+            new=AsyncMock(side_effect=cls._mock_apish_get_json),
+        )
+        cls._apish_patch.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._apish_patch.stop()
+
+    @staticmethod
+    async def _mock_apish_get_json(path: str, params: dict, **kwargs):
+        if path == "/google-flights/v1/search":
+            adults = int(params.get("adults") or 1)
+            total = 5400 * adults
+            return {
+                "flights": [
+                    {
+                        "price": total,
+                        "currency": "INR",
+                        "airline": "IndiGo",
+                        "stops": 0,
+                        "departure_time": "06:15",
+                        "arrival_time": "07:45",
+                        "duration": "1 hr 30 min",
+                        "carbon_emissions": {"this_flight_grams": 72000},
+                        "segments": [
+                            {
+                                "carrier": "IndiGo",
+                                "flight_number": "6E 512",
+                                "departure_date": params.get("depart", "2026-12-20"),
+                                "departure_time": "06:15",
+                                "arrival_date": params.get("depart", "2026-12-20"),
+                                "arrival_time": "07:45",
+                                "duration_min": 90,
+                                "aircraft": "Airbus A320neo",
+                            }
+                        ],
+                        "layovers": [],
+                    }
+                ]
+            }, None
+        if path == "/booking/v1/search":
+            return {
+                "hotels": [
+                    {
+                        "id": "bk-hotel-101",
+                        "name": "Resort Mello Rosa",
+                        "address": "Arpora, Goa, India",
+                        "stars": 3,
+                        "review_score": 8.4,
+                        "review_count": 320,
+                        "url": "https://www.booking.com/hotel/in/resort-mello-rosa.html",
+                        "latitude": 15.565,
+                        "longitude": 73.765,
+                        "distance": "2.1 km from center",
+                    }
+                ]
+            }, None
+        if path == "/booking/v1/hotel-rooms":
+            return {
+                "available": True,
+                "rooms": [
+                    {
+                        "name": "Deluxe Garden Room",
+                        "offers": [
+                            {
+                                "price": 7200,
+                                "total_with_taxes": {"amount": 8064, "currency": "INR"},
+                                "excluded_charges": [{"label": "Taxes and fees", "amount": 864}],
+                                "meal_plan": "Breakfast included",
+                                "cancellation_type": "Free cancellation",
+                                "free_cancellation": True,
+                            }
+                        ],
+                    }
+                ],
+            }, None
+        return {}, None
 
     async def test_a_hyderabad_to_goa_full_orchestration(self):
         """Test A: Hyderabad to Goa (3 travelers, 4 days, budget allocation, weather, transport, hotel, itinerary)"""
@@ -309,8 +389,8 @@ class TestFullAITripSuite(unittest.IsolatedAsyncioTestCase):
         print("[PASS] Test I Passed: Missing/invalid API key fallback executed safely.")
 
     async def test_j_demo_mode_labeling(self):
-        """Test J: Demo mode labeling (verifies no fake PNRs or simulated booking deceptions)"""
-        print("\n--- Running Test J: Demo mode labeling and transparency ---")
+        """Test J: Zero-demo transparency & verified external checkout rules"""
+        print("\n--- Running Test J: Transparency, no local demo simulators, and unreserved booking status ---")
         req = TripPlanRequest(
             origin=TripOrigin(name="Hyderabad", latitude=17.3850, longitude=78.4867, country="India"),
             destination=TripDestination(name="Goa", latitude=15.2993, longitude=74.1240, country="India"),
@@ -333,15 +413,15 @@ class TestFullAITripSuite(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(hr.get("isAutomatedBooking", True))
         self.assertIsNone(hr.get("reservationId"))
 
-        # Check flight search links have demo simulator clearly labeled
-        flight_req = FlightSearchRequest(origin="Hyderabad", destination="Goa", departure_date="2026-10-10", passengers=1)
+        # Check flight search links never expose deleted local demo simulators
+        flight_req = FlightSearchRequest(origin="Hyderabad", destination="Goa", departure_date="2026-12-20", passengers=1)
         flight_links = BookingLinkService.generate_flight_links(flight_req)
-        demo_links = [l for l in flight_links if l.data_quality_label == "DEMO" or "demo" in l.provider_id.lower()]
-        self.assertTrue(len(demo_links) >= 1)
-        for dl in demo_links:
-            self.assertIn("DEMO", dl.provider_name.upper())
-            self.assertIn("SIMULATOR", dl.provider_name.upper())
-        print("[PASS] Test J Passed: Strict demo mode labeling and transparent booking status verified.")
+        self.assertGreaterEqual(len(flight_links), 3)
+        for fl in flight_links:
+            self.assertNotIn("localhost", fl.target_url.lower())
+            self.assertNotIn("127.0.0.1", fl.target_url.lower())
+            self.assertNotEqual(fl.data_quality_label, "DEMO")
+        print("[PASS] Test J Passed: Legacy demo simulators removed and transparent booking status verified.")
 
     def test_k_regression_fastapi_and_db_schema(self):
         """Test K: Regression testing for FastAPI routes and PostgreSQL database models"""
@@ -374,26 +454,31 @@ class TestFullAITripSuite(unittest.IsolatedAsyncioTestCase):
     async def test_l_real_flight_hotel_search_and_order_persistence(self):
         """Test L: Real flight/hotel search via UnifiedTravelService and database order persistence"""
         print("\n--- Running Test L: Real flight/hotel search & database order persistence ---")
-        from backend.providers.travel_provider import UnifiedTravelService
+        from backend.providers.travel_provider import UnifiedTravelService, GeoapifyHotelProvider
         from backend.models.booking import CreateOrderRequest
         from backend.database import SessionLocal
         from backend.models.db_models import BookingRecord
 
-        # 1. Search Flights
-        flights = await UnifiedTravelService.search_flights("Hyderabad", "Manali", "2026-12-15", 2)
-        self.assertGreater(len(flights), 0, "Should retrieve corridor/live flight options")
+        # 1. Search Flights (via mocked API.SH layer)
+        flights = await UnifiedTravelService.search_flights("Hyderabad", "Goa", "2026-12-20", 2)
+        self.assertGreater(len(flights), 0, "Should retrieve API.SH flight options")
         top_flight = flights[0]
         self.assertIsNotNone(top_flight.airline)
         self.assertGreater(top_flight.price_inr, 0)
-        self.assertIn(top_flight.data_provenance, ["LIVE_API", "ESTIMATED_CORRIDOR"])
+        self.assertIn(top_flight.data_provenance, ["API_SH_LIVE", "LIVE_API"])
 
-        # 2. Search Hotels
-        hotels = await UnifiedTravelService.search_hotels("Manali", 32.2396, 77.1887, "2026-10-10", "2026-10-14", 2)
-        self.assertGreater(len(hotels), 0, "Should retrieve authentic hotels from Geoapify")
+        # 2. Search Hotels via API.SH + verify Geoapify GIS discovery does NOT invent prices
+        hotels = await UnifiedTravelService.search_hotels("Goa", 15.2993, 74.1240, "2026-12-20", "2026-12-24", 2)
+        self.assertGreater(len(hotels), 0, "Should retrieve hotel options")
         top_hotel = hotels[0]
         self.assertIsNotNone(top_hotel.name)
-        self.assertGreater(top_hotel.nightly_price_inr, 0)
-        self.assertEqual(top_hotel.data_provenance, "GEOAPIFY_VERIFIED")
+        self.assertGreater(top_hotel.total_price_inr, 0)
+        self.assertEqual(top_hotel.data_provenance, "API_SH_LIVE")
+
+        geo_only = await GeoapifyHotelProvider.search_hotels("Goa", 15.2993, 74.1240, "2026-12-20", "2026-12-24")
+        if geo_only:
+            self.assertEqual(geo_only[0].data_provenance, "GEOAPIFY_DISCOVERY_ONLY")
+            self.assertEqual(geo_only[0].nightly_price_inr, 0.0, "Geoapify GIS discovery must never invent nightly rates")
 
         # 3. Order persistence test in DB
         db = SessionLocal()
@@ -669,6 +754,286 @@ class TestFullAITripSuite(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(hotels_down, [])
 
         print("[PASS] Test P Passed: Preferences DB CRUD and provider downtime handling verified.")
+
+    async def test_q_apish_flights_and_hotels_adapters(self):
+        """Test Q: API.SH Google Flights all-pax pricing, layovers & Booking.com tax/room parsing"""
+        print("\n--- Running Test Q: API.SH Flights & Hotels normalization adapters ---")
+        from backend.providers.apish import ApishFlightsProvider, ApishHotelsProvider
+
+        async def detailed_mock(path, params, **kwargs):
+            if path == "/google-flights/v1/search":
+                # API.SH returns total for all 3 passengers (15,000 INR -> 5,000/pax)
+                return {
+                    "flights": [
+                        {
+                            "price": 15000,
+                            "currency": "INR",
+                            "airline": "Air India",
+                            "stops": 1,
+                            "departure_time": "09:10",
+                            "arrival_time": "13:30",
+                            "duration": "4 hr 20 min",
+                            "emissions_kg": 115.0,
+                            "segments": [
+                                {"carrier": "AI", "flight_number": "501", "departure_time": "09:10", "arrival_time": "11:20", "duration_min": 130, "aircraft": "Airbus A321"},
+                                {"carrier": "AI", "flight_number": "884", "departure_time": "12:15", "arrival_time": "13:30", "duration_min": 75, "aircraft": "Airbus A320"},
+                            ],
+                            "layovers": [{"airport": "BLR", "duration_min": 55}],
+                        }
+                    ]
+                }, None
+            if path == "/booking/v1/search":
+                return {
+                    "hotels": [
+                        {
+                            "id": "h1",
+                            "name": "Sold Out Palace",
+                            "address": "Beach Rd, Goa",
+                            "stars": 4,
+                            "review_score": 8.9,
+                            "review_count": 410,
+                            "url": "https://www.booking.com/hotel/in/sold-out.html",
+                            "latitude": 15.5,
+                            "longitude": 73.8,
+                        },
+                        {
+                            "id": "h2",
+                            "name": "Available Bay Retreat",
+                            "address": "Candolim, Goa",
+                            "stars": 4,
+                            "review_score": 8.7,
+                            "review_count": 215,
+                            "url": "https://www.booking.com/hotel/in/bay-retreat.html",
+                            "latitude": 15.52,
+                            "longitude": 73.76,
+                        },
+                    ]
+                }, None
+            if path == "/booking/v1/hotel-rooms":
+                if "sold-out" in params.get("url", ""):
+                    return {"available": False, "rooms": []}, None
+                return {
+                    "available": True,
+                    "rooms": [
+                        {
+                            "name": "Ocean View King",
+                            "offers": [
+                                {
+                                    "price": 12000,
+                                    "total_with_taxes": {"amount": 13440, "currency": "INR"},
+                                    "excluded_charges": [{"label": "GST", "amount": 1440}],
+                                    "meal_plan": "Breakfast & Dinner",
+                                    "cancellation_type": "Free cancellation before check-in",
+                                    "free_cancellation": True,
+                                }
+                            ],
+                        }
+                    ],
+                }, None
+            return {}, None
+
+        from decimal import Decimal
+        with patch("backend.providers.apish._ApishClient.get_json", new=AsyncMock(side_effect=detailed_mock)):
+            offers, f_meta = await ApishFlightsProvider.search_flights(
+                "HYD", "GOI", "Hyderabad", "Goa", "2026-12-20", passengers=3, max_price_inr=Decimal("20000")
+            )
+            self.assertTrue(f_meta["available"])
+            self.assertEqual(len(offers), 1)
+            self.assertEqual(offers[0]["total_price_inr"], 15000.0)
+            self.assertEqual(offers[0]["price_inr"], 5000.0)
+            self.assertEqual(offers[0]["stops"], 1)
+            self.assertEqual(len(offers[0]["layovers"]), 1)
+            self.assertEqual(offers[0]["emissions_kg"], 115.0)
+            self.assertEqual(offers[0]["data_provenance"], "API_SH_LIVE")
+
+            hotels, h_meta = await ApishHotelsProvider.search_hotels("Goa", 15.2993, 74.1240, "2026-12-20", "2026-12-23", guests=2)
+            self.assertTrue(h_meta["available"])
+            sold_out = next(h for h in hotels if h["name"] == "Sold Out Palace")
+            self.assertTrue(sold_out["sold_out"])
+            self.assertEqual(sold_out["total_price_inr"], 0.0)
+
+            bay = next(h for h in hotels if h["name"] == "Available Bay Retreat")
+            self.assertEqual(bay["total_price_inr"], 13440.0)
+            self.assertEqual(bay["taxes_inr"], 1440.0)
+            self.assertTrue(bay["taxes_known"])
+            self.assertEqual(bay["nightly_price_inr"], 4480.0)
+            self.assertEqual(bay["room_type"], "Ocean View King")
+            self.assertTrue(bay["free_cancellation"])
+        print("[PASS] Test Q Passed: API.SH flight all-passenger pricing and hotel tax/room parsing verified.")
+        from backend.providers.travel_provider import resolve_iata
+        from backend.services.booking_link_service import resolve_iata_code
+        self.assertEqual(resolve_iata("Goa"), "GOI")
+        self.assertEqual(resolve_iata("Goa, India"), "GOI")
+        self.assertEqual(resolve_iata("Leh"), "IXL")
+        self.assertEqual(resolve_iata("GOI"), "GOI")
+        self.assertEqual(resolve_iata_code("Goa"), "GOI")
+        self.assertEqual(resolve_iata_code("Leh"), "IXL")
+
+    async def test_r_geoapify_routing_open_meteo_horizon_and_frankfurter(self):
+        """Test R: Geoapify Routing v1, Open-Meteo 16-day horizon gate & Frankfurter Decimal conversion"""
+        print("\n--- Running Test R: Geoapify Routing, Open-Meteo horizon & Frankfurter FX ---")
+        from datetime import date, timedelta
+        from backend.providers.geoapify import GeoapifyRoutingProvider
+        from backend.providers.open_meteo import OpenMeteoWeatherProvider
+        from backend.providers.frankfurter import FrankfurterCurrencyProvider
+
+        # Clear routing cache
+        GeoapifyRoutingProvider._route_cache.clear()
+
+        mock_route_resp = MagicMock()
+        mock_route_resp.status_code = 200
+        mock_route_resp.json.return_value = {
+            "features": [
+                {
+                    "properties": {
+                        "distance": 14500,
+                        "time": 1200,
+                        "legs": [{"distance": 14500, "time": 1200}],
+                    },
+                    "geometry": {
+                        "type": "MultiLineString",
+                        "coordinates": [[[73.76, 15.52], [73.81, 15.49], [73.83, 15.46]]],
+                    },
+                }
+            ]
+        }
+        mock_client = MagicMock()
+        mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+        mock_client.__aexit__ = AsyncMock(return_value=False)
+        mock_client.get = AsyncMock(return_value=mock_route_resp)
+
+        with patch.dict(os.environ, {"GEOAPIFY_API_KEY": "test_geo_key"}):
+            with patch("httpx.AsyncClient", return_value=mock_client):
+                route = await GeoapifyRoutingProvider.calculate_route([(15.52, 73.76), (15.46, 73.83)], mode="drive")
+                self.assertTrue(route["isLiveRoute"])
+                self.assertEqual(route["source"], "geoapify_routing_v1")
+                self.assertEqual(route["distanceKm"], 14.5)
+                self.assertEqual(route["durationMinutes"], 20)
+                self.assertEqual(len(route["geometry"]), 3)
+
+        # Open-Meteo beyond 16-day forecast horizon must flag beyond_forecast_horizon & preserve honest safetyRisk
+        far_start = (date.today() + timedelta(days=30)).isoformat()
+        far_end = (date.today() + timedelta(days=33)).isoformat()
+        horizon_weather = await OpenMeteoWeatherProvider.get_weather(15.2993, 74.1240, start_date=far_start, end_date=far_end)
+        self.assertEqual(horizon_weather["forecastStatus"], "beyond_forecast_horizon")
+        self.assertIn("16-day forecast horizon", horizon_weather["horizonNote"])
+        self.assertIn("Unknown Future Weather", horizon_weather["safetyRisk"])
+
+        # Frankfurter conversion with Decimal metadata
+        mock_fx_resp = MagicMock()
+        mock_fx_resp.status_code = 200
+        mock_fx_resp.json.return_value = {"amount": 1.0, "base": "USD", "date": "2026-12-01", "rates": {"INR": 84.5}}
+        mock_fx_client = MagicMock()
+        mock_fx_client.__aenter__ = AsyncMock(return_value=mock_fx_client)
+        mock_fx_client.__aexit__ = AsyncMock(return_value=False)
+        mock_fx_client.get = AsyncMock(return_value=mock_fx_resp)
+        FrankfurterCurrencyProvider._CACHE.clear()
+        with patch("httpx.AsyncClient", return_value=mock_fx_client):
+            fx = await FrankfurterCurrencyProvider.convert_with_metadata(100.0, "USD", "INR")
+            self.assertEqual(fx["converted_amount"], 8450.0)
+            self.assertEqual(fx["conversion_rate"], 84.5)
+            self.assertEqual(fx["conversion_date"], "2026-12-01")
+            self.assertEqual(fx["source"], "frankfurter_ecb_reference")
+        print("[PASS] Test R Passed: Geoapify routing, Open-Meteo horizon gate & Frankfurter FX verified.")
+
+    async def test_s_decimal_budget_split_and_unavailable_fallback(self):
+        """Test S: Confirmed vs Estimated Decimal budget split & zero fabrication on disabled search"""
+        print("\n--- Running Test S: Decimal budget separation & zero-fabrication unavailable mode ---")
+        from backend.agents.specialized import budget_agent_node
+
+        # Case 1: API.SH disabled/unavailable -> confirmed_cost_total is 0.0 and core categories marked unknown
+        state_disabled = {
+            "budget": 30000.0,
+            "travelers": 2,
+            "duration_days": 3,
+            "transport_options": {"isLiveApi": False, "totalFlightPriceINR": 0.0},
+            "hotel_options": {"isLiveRate": False, "totalPriceINR": 0.0, "taxesKnown": False},
+            "flight_offers": [],
+            "hotel_offers": [],
+        }
+        res_disabled = await budget_agent_node(state_disabled)
+        b_dis = res_disabled["budget_analysis"]
+        self.assertEqual(b_dis["confirmed_cost_total"], 0.0)
+        self.assertTrue(any("flight" in c.lower() for c in b_dis["unknown_cost_categories"]))
+        self.assertTrue(any("hotel" in c.lower() for c in b_dis["unknown_cost_categories"]))
+        self.assertTrue(b_dis["budget_confidence"].startswith("LOW"))
+
+        # Case 2: Confirmed API.SH flight & hotel prices summed cleanly via Decimal
+        state_live = {
+            "budget": 35000.0,
+            "travelers": 2,
+            "duration_days": 3,
+            "transport_options": {"isLiveApi": True, "totalFlightPriceINR": 10800.0},
+            "hotel_options": {"isLiveRate": True, "totalPriceINR": 8064.0, "taxesKnown": True, "mealPlan": "Breakfast"},
+            "flight_offers": [{"airline": "IndiGo", "total_price_inr": 10800.0, "price_inr": 5400.0, "stops": 0}],
+            "hotel_offers": [{"name": "Resort Mello Rosa", "total_price_inr": 8064.0, "nightly_price_inr": 4032.0, "data_provenance": "API_SH_LIVE"}],
+        }
+        res_live = await budget_agent_node(state_live)
+        b_live = res_live["budget_analysis"]
+        self.assertEqual(b_live["confirmed_cost_total"], 18864.0)
+        self.assertEqual(b_live["remaining_budget"], 16136.0)
+        self.assertTrue(b_live["budget_confidence"].startswith("PARTIAL_VERIFIED"))
+        self.assertTrue(any("dining" in c.lower() or "attraction" in c.lower() for c in b_live["unknown_cost_categories"]))
+        self.assertTrue(b_live["withinConfirmedBudget"])
+        print("[PASS] Test S Passed: Decimal budget split & zero fabrication verified.")
+
+    async def test_t_apish_cache_dedup_and_http_errors(self):
+        """Test T: API.SH TTL cache, concurrent deduplication, 503 retry & 401/402/429 handling"""
+        print("\n--- Running Test T: API.SH cache dedup, 503 retry & error handling ---")
+        # Stop class-level _ApishClient patch inside this unit test to test _ApishClient itself
+        self.__class__._apish_patch.stop()
+        try:
+            from backend.providers.apish import _ApishClient
+            _ApishClient._cache.clear()
+            _ApishClient._inflight.clear()
+
+            call_counter = {"count": 0}
+
+            def make_resp(code, data=None, headers=None):
+                r = MagicMock()
+                r.status_code = code
+                r.headers = headers or {}
+                r.json.return_value = data if data is not None else {}
+                return r
+
+            async def fake_get(url, params=None, headers=None):
+                call_counter["count"] += 1
+                await asyncio.sleep(0.02)
+                return make_resp(200, {"flights": [{"price": 5000}]})
+
+            mock_client = MagicMock()
+            mock_client.__aenter__ = AsyncMock(return_value=mock_client)
+            mock_client.__aexit__ = AsyncMock(return_value=False)
+            mock_client.get = AsyncMock(side_effect=fake_get)
+
+            with patch.dict(os.environ, {"APISH_KEY": "apish_test_key_123"}):
+                with patch("httpx.AsyncClient", return_value=mock_client):
+                    # 2 concurrent identical requests -> single HTTP GET due to lock + TTL cache
+                    r1, r2 = await asyncio.gather(
+                        _ApishClient.get_json("/google-flights/v1/search", {"origin": "HYD", "destination": "GOI"}, ttl_seconds=60),
+                        _ApishClient.get_json("/google-flights/v1/search", {"origin": "HYD", "destination": "GOI"}, ttl_seconds=60),
+                    )
+                    self.assertEqual(call_counter["count"], 1)
+                    self.assertEqual(r1[0]["flights"][0]["price"], 5000)
+                    self.assertEqual(r2[0]["flights"][0]["price"], 5000)
+
+                    # 503 single retry then 200
+                    _ApishClient._cache.clear()
+                    seq = iter([make_resp(503, headers={"Retry-After": "0.01"}), make_resp(200, {"ok": True})])
+                    mock_client.get = AsyncMock(side_effect=lambda *a, **k: next(seq))
+                    data_503, err_503 = await _ApishClient.get_json("/booking/v1/search", {"q": "Goa"}, ttl_seconds=60)
+                    self.assertIsNone(err_503)
+                    self.assertTrue(data_503["ok"])
+
+                    # 402 insufficient credits -> returns actionable message, no crash
+                    _ApishClient._cache.clear()
+                    mock_client.get = AsyncMock(return_value=make_resp(402))
+                    data_402, err_402 = await _ApishClient.get_json("/booking/v1/search", {"q": "Paris"}, ttl_seconds=60)
+                    self.assertIsNone(data_402)
+                    self.assertIn("402", err_402)
+        finally:
+            self.__class__._apish_patch.start()
+        print("[PASS] Test T Passed: API.SH cache deduplication, 503 retry & error codes verified.")
 
 
 if __name__ == "__main__":

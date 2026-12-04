@@ -14,6 +14,7 @@ Security Guarantees:
 
 import re
 import urllib.parse
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, Optional, List
 from pydantic import BaseModel, Field
 
@@ -35,9 +36,6 @@ ALLOWED_DOMAINS = {
     "www.booking.com",
     "agoda.com",
     "www.agoda.com",
-    # Demo local server
-    "localhost",
-    "127.0.0.1",
 }
 
 IATA_AIRPORT_MAP: Dict[str, str] = {
@@ -60,6 +58,14 @@ IATA_AIRPORT_MAP: Dict[str, str] = {
     "ooty": "CJB",          # Coimbatore gateway
     "coimbatore": "CJB",
     "manali": "KUU",        # Kullu gateway
+    "leh": "IXL",
+    "srinagar": "SXR",
+    "udaipur": "UDR",
+    "jodhpur": "JDH",
+    "dehradun": "DED",
+    "rishikesh": "DED",
+    "amritsar": "ATQ",
+    "chandigarh": "IXC",
     "paris": "CDG",
     "london": "LHR",
     "tokyo": "HND",
@@ -124,14 +130,19 @@ def resolve_iata_code(place_name: str, fallback_default: str = "DEL") -> str:
     """Resolve place or city name to official 3-letter IATA airport code."""
     if not place_name:
         return fallback_default
-    clean = place_name.lower().strip()
+    raw = place_name.strip()
+    if len(raw) == 3 and raw.isalpha() and raw.isupper():
+        return raw
+    clean = raw.lower()
+    if clean in IATA_AIRPORT_MAP:
+        return IATA_AIRPORT_MAP[clean]
+    for key, code in IATA_AIRPORT_MAP.items():
+        if key in clean:
+            return code
     if len(clean) == 3 and clean.isalpha():
         return clean.upper()
-    for key, code in IATA_AIRPORT_MAP.items():
-        if key in clean or clean in key:
-            return code
     # Safe 3-character uppercase fallback
-    clean_alpha = "".join([c for c in clean.upper() if c.isalnum()])
+    clean_alpha = "".join([c for c in raw.upper() if c.isalnum()])
     return clean_alpha[:3] if len(clean_alpha) >= 3 else fallback_default
 
 class BookingLinkService:
@@ -151,7 +162,8 @@ class BookingLinkService:
     ) -> List[BookingRedirectOption]:
         orig_code = resolve_iata_code(req.origin, "HYD")
         dest_code = resolve_iata_code(req.destination, "GOI")
-        dep_date = req.departure_date or "2026-10-10"
+        default_dep = (datetime.now(timezone.utc) + timedelta(days=14)).strftime("%Y-%m-%d")
+        dep_date = req.departure_date or default_dep
         ret_date = req.return_date
 
         options: List[BookingRedirectOption] = []
@@ -180,7 +192,7 @@ class BookingLinkService:
         # URL format: https://www.makemytrip.com/flight/search?itinerary=HYD-GOI-10/10/2026&tripType=O&paxType=A-1_C-0_I-0
         try:
             parts = dep_date.split("-")
-            mmt_date = f"{parts[2]}/{parts[1]}/{parts[0]}" if len(parts) == 3 else "10/10/2026"
+            mmt_date = f"{parts[2]}/{parts[1]}/{parts[0]}" if len(parts) == 3 else default_dep.replace("-", "/")
             mmt_itinerary = f"{orig_code}-{dest_code}-{mmt_date}"
             mmt_url = f"https://www.makemytrip.com/flight/search?itinerary={mmt_itinerary}&tripType=O&paxType=A-{req.passengers}_C-0_I-0&cabinClass=E"
         except Exception:
@@ -212,24 +224,6 @@ class BookingLinkService:
             unsupported_fields=[],
         ))
 
-        # 4. Academic Demonstration Simulator (Clearly labeled DEMO)
-        local_demo = demo_portal_url or (
-            f"http://localhost:5174/?origin={urllib.parse.quote(req.origin)}&destination={urllib.parse.quote(req.destination)}"
-            f"&departureDate={urllib.parse.quote(dep_date)}&travelers={req.passengers}"
-            f"&tripId={urllib.parse.quote(trip_id or '')}&mode=demo"
-        )
-        options.append(BookingRedirectOption(
-            provider_id="local_demo",
-            provider_name="AITrip Demo Booking Simulator",
-            service_type="flight",
-            action_label="Launch Flight Booking Demo (Simulation Only)",
-            target_url=local_demo,
-            is_deep_link=True,
-            data_quality_label="DEMO",
-            disclaimer="ACADEMIC DEMONSTRATION ONLY. Simulated reservation engine for classroom evaluation. Does NOT purchase real tickets or contact airlines.",
-            unsupported_fields=[],
-        ))
-
         return options
 
     @classmethod
@@ -240,8 +234,9 @@ class BookingLinkService:
         demo_portal_url: Optional[str] = None,
     ) -> List[BookingRedirectOption]:
         dest_clean = req.destination.strip()
-        cin = req.checkin_date or "2026-10-10"
-        cout = req.checkout_date or "2026-10-14"
+        now_utc = datetime.now(timezone.utc)
+        cin = req.checkin_date or (now_utc + timedelta(days=14)).strftime("%Y-%m-%d")
+        cout = req.checkout_date or (now_utc + timedelta(days=18)).strftime("%Y-%m-%d")
 
         options: List[BookingRedirectOption] = []
 
@@ -296,24 +291,6 @@ class BookingLinkService:
             is_deep_link=True,
             data_quality_label="EXTERNAL SEARCH",
             disclaimer="Opens MakeMyTrip accommodation search for the target destination.",
-            unsupported_fields=[],
-        ))
-
-        # 4. Academic Demonstration Simulator (Clearly labeled DEMO)
-        local_hotel_demo = demo_portal_url or (
-            f"http://localhost:5175/?destination={urllib.parse.quote(dest_clean)}"
-            f"&checkinDate={urllib.parse.quote(cin)}&checkoutDate={urllib.parse.quote(cout)}"
-            f"&guests={req.guests}&tripId={urllib.parse.quote(trip_id or '')}&mode=demo"
-        )
-        options.append(BookingRedirectOption(
-            provider_id="local_hotel_demo",
-            provider_name="AITrip Demo Stay Simulator",
-            service_type="hotel",
-            action_label="Launch Hotel Booking Demo (Simulation Only)",
-            target_url=local_hotel_demo,
-            is_deep_link=True,
-            data_quality_label="DEMO",
-            disclaimer="ACADEMIC DEMONSTRATION ONLY. Simulated hotel reservation interface. Does NOT reserve real rooms or bill credit cards.",
             unsupported_fields=[],
         ))
 

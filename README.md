@@ -9,7 +9,7 @@
 [![PostgreSQL](https://img.shields.io/badge/Database-PostgreSQL%20%7C%20SQLite%20Fallback-336791?logo=postgresql&logoColor=white)](https://www.postgresql.org/)
 [![Three.js](https://img.shields.io/badge/3D%20Globe-Three.js%20WebGL-black?logo=three.js)](https://threejs.org/)
 [![jsPDF](https://img.shields.io/badge/Document%20Engine-jsPDF%20Vector-E34F26)](https://github.com/parallax/jsPDF)
-[![Test Suite](https://img.shields.io/badge/Tests-16%2F16%20Passing-brightgreen)](./docs/TEST_RESULTS.md)
+[![Test Suite](https://img.shields.io/badge/Tests-20%2F20%20Passing-brightgreen)](./docs/TEST_RESULTS.md)
 
 ---
 
@@ -27,68 +27,46 @@
 **AITrip** is an end-to-end multi-agent travel intelligence platform. Rather than limiting travelers to hardcoded city lists or static templates, AITrip resolves and reasons over **any location on Earth** using real GIS coordinates, live meteorological data, geodesic flight physics, and specialized LangGraph AI worker nodes.
 
 ### Core Architectural Pillars
-1. **Universal Geospatial Resolution**: Dynamic resolution of global cities, remote valleys, monuments, and regions via Google Places API (New) with OpenStreetMap Nominatim and Wikimedia fallbacks.
-2. **10-Agent LangGraph Supervisor Workflow**: Dedicated agents for research, weather, transit corridors, accommodations, experiences, safety, budgets, schedule conflicts, day-by-day optimization, and dynamic replanning.
-3. **Transparent Data Provenance**: Every price, forecast, and route item is explicitly badged (`LIVE_API`, `GEOAPIFY_VERIFIED`, `VERIFIED_SEARCH`) so users always know the exact origin of data with zero synthetic deceptions.
+1. **Universal Geospatial Resolution**: Dynamic resolution of global cities, remote valleys, monuments, and regions via MapTiler / Geoapify / Nominatim with Wikimedia imagery.
+2. **16-Node LangGraph Supervisor Workflow**: Bounded multi-agent orchestration for memory preferences, constraint extraction, group balancing, weather horizon checks, live flights, room-level hotel pricing, real road routing, safety, verified financial budgets, bounded optimization loops, packing, and synthesis.
+3. **Transparent Data Provenance (Zero Fabrication)**: Every fare, hotel rate, tax, route, and forecast is strictly badged (`API_SH_LIVE`, `BOOKING_ROOMS_VERIFIED`, `GEOAPIFY_DISCOVERY_ONLY`, `ESTIMATED_ASSUMPTION`, `UNKNOWN`, `UNAVAILABLE_EXTERNAL_SEARCH`). Missing data is marked explicitly unavailable rather than invented.
 4. **Real Travel Provider & Booking Architecture**:
-   - **Multi-Provider Search**: Duffel Flights API & Amadeus Flight Offers API integration with Geoapify Places accommodation discovery.
-   - **Verified Search Deep Links**: Deep links to trusted providers (Google Flights, MakeMyTrip, ixigo, Booking.com, Google Hotels) with pre-populated travel parameters and strict domain allowlist verification.
-   - **Persistent Booking Orders**: User-authorized reservation order creation, price revalidation, and database persistence (`booking_records` table) storing real order IDs and supplier references.
-   - **Archived Prototypes**: The legacy `flightdemo` and `hoteldemo` portals are preserved for classroom reference but fully decoupled from the active user-facing application.
-5. **Dynamic Disruption Replanning**: Resilient adaptation to flight delays, severe weather warnings, and budget adjustments without invalidating prior reservations.
-6. **Vector Blueprint Export (`plan.pdf`)**: Client-side vector itinerary generation featuring flight corridors, unreserved accommodation disclosures, day-by-day schedules, and safety advisories.
+   - **API.SH Live Flights & Hotels (`APISH_KEY`)**: Real-time Google Flights fares (total all-passenger pricing with multi-segment layovers & convenience scoring) plus Booking.com property discovery & room-level pricing including taxes/fees (`total_with_taxes`, cancellation policies, meal plans), protected by TTL caching and single-flight deduplication.
+   - **Additional Supplier Paths**: Optional Duffel v2 (`SANDBOX_CONFIRMED` with `duffel_test_*` tokens) and Amadeus Self-Service adapters.
+   - **Verified Search Deep Links**: HTTPS allowlisted redirects to Google Flights, MakeMyTrip, ixigo, and Booking.com / Google Hotels (`EXTERNAL_CHECKOUT`). All legacy `flightdemo/` and `hoteldemo/` prototype portals have been permanently removed.
+   - **Persistent Booking Ledger**: Order state transitions (`SEARCHED` → `OFFER_SELECTED` → `REVALIDATION_REQUIRED` → `PENDING_USER_APPROVAL` → `EXTERNAL_CHECKOUT` / `SANDBOX_CONFIRMED` / `CANCELLED`) persisted in `booking_records` with `idempotency_key` duplicate prevention.
+5. **Dynamic Disruption Replanning & Voice Input**: Resilient adaptation to simulated flight delays (`[SIMULATED]`), weather hazards, and budget cuts while preserving confirmed bookings, paired with browser Web Speech API voice input in the Planner.
+6. **Vector Blueprint & Calendar Export**: Client-side `plan.pdf` export plus RFC 5545 `.ics` calendar downloads (`/api/trips/{trip_id}/export/ics`).
 
 ---
 
-## 🏛️ System Architecture & Microservices
-
-The system operates across three frontend applications and an asynchronous Python FastAPI backend:
+## 🏛️ System Architecture
 
 ```
 ┌─────────────────────────────────────────────────────────────────────────────┐
-│                           1. AITrip Main Platform                           │
-│                 http://localhost:5173  (React 18 + Vite)                    │
+│                           1. AITrip Web Frontend                            │
+│                 http://localhost:5173  (React 19 + Vite)                    │
 │                                                                             │
-│   • 3D WebGL Globe (Three.js / React Three Fiber) with flight arcs          │
-│   • Natural Language Prompt Parser (Auto-Detect constraints)                │
-│   • 10-Agent Telemetry Console & Real-Time Event Stream                     │
-│   • Day-by-Day Timeline & Route Map (MapTiler / Esri Canvas)               │
-│   • Dynamic Replanning Engine (Weather, delays, budget shocks)              │
-│   • Official Itinerary PDF Export (plan.pdf)                                │
+│   • 3D WebGL Globe (Three.js / React Three Fiber) + Web Speech Voice Input │
+│   • Natural Language Prompt Parser & Date Validation                        │
+│   • Flights & Hotels Selector (API.SH live Google Flights & Booking.com)    │
+│   • Itinerary Timeline & Geoapify Routing v1 Waypoint Map (Leaflet)         │
+│   • Confirmed vs Estimated Financial Budget Dashboard (Decimal Math)        │
+│   • Official PDF (plan.pdf) & Calendar (.ics) Export                        │
 └──────────────────────┬───────────────────────────────▲──────────────────────┘
                        │                               │
-        Verified External Redirects             REST API Calls & Telemetry
-      (Google Flights, Booking.com)                    │
+       Verified HTTPS Redirects                REST API Calls & Telemetry
+     (Google Flights, Booking.com)                     │
                        │                               │
-                       ▼                               │
-┌──────────────────────────────────────────────┐       │
-│        External Commercial Providers         │       │
-│  • Google Flights, MakeMyTrip, ixigo         │       │
-│  • Booking.com, Google Hotels                │       │
-│  (Deep search links with strict allowlist)   │       │
-└──────────────────────────────────────────────┘       │
-                       │                               │
-       Optional Academic Sandbox Flow                  │
-                       ▼                               │
-┌──────────────────────────────────────────────┐       │
-│      2. Flight Simulator (Port 5174)         │       │
-│      3. Hotel Simulator  (Port 5175)         │───────┘
-│  • [DEMO] Flight Reservation Sandbox         │
-│  • [DEMO] Hotel Accommodation Sandbox        │
-│  • Explicit simulated booking records        │
-└──────────────────────────────────────────────┘
-                       │
-                       ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                            4. FastAPI AI Backend                            │
-│                        http://127.0.0.1:8000 (Python)                       │
-│                                                                             │
-│   • LangGraph Multi-Agent StateGraph Supervisor Workflow                     │
-│   • Geodesic Haversine Distance & Transit Physics Engine                    │
-│   • BookingLinkService (Domain allowlisting, query encoding & validation)   │
-│   • Open-Meteo & Fallback Meteorological Estimators                         │
-│   • PostgreSQL Database Persistence (SQLAlchemy models)                     │
-└─────────────────────────────────────────────────────────────────────────────┘
+                       ▼                               ▼
+┌──────────────────────────────────────────────┐ ┌─────────────────────────────┐
+│        External Commercial Portals           │ │    2. FastAPI AI Backend     │
+│  • Google Flights, MakeMyTrip, ixigo         │ │  http://127.0.0.1:8000       │
+│  • Booking.com, Google Hotels                │ │  • LangGraph StateGraph     │
+│  (Strict domain allowlist; zero fake PNRs)   │ │  • API.SH, Geoapify, Groq   │
+└──────────────────────────────────────────────┘ │  • Open-Meteo, Frankfurter  │
+                                                 │  • SQLAlchemy ORM (14 tbls) │
+                                                 └─────────────────────────────┘
 ```
 
 ---
@@ -112,24 +90,13 @@ The trip planning pipeline uses a directed acyclic graph orchestrated by LangGra
 
 ---
 
-## 🔒 Safe Booking Redirect & Academic Simulation Model
+## 🔒 Honest Booking Redirect & Supplier Model
 
-### 1. Verified External Search Redirects
-Direct programmatic booking across commercial airlines and hotel chains without user payment authorization is neither safe nor possible without certified GDS or NDC aggregator credentials. 
+Direct automated commercial airline ticketing and paid hotel settlement require partner KYC and payment settlement. Accordingly, AITrip enforces strict truthfulness across all search and booking flows:
 
-AITrip provides **secure, verified external search links** with pre-populated travel parameters:
-- **Flights**: Google Flights, MakeMyTrip, and ixigo.
-- **Hotels**: Booking.com and Google Hotels.
-- **Security Control**: Every redirect target is validated through `BookingLinkService.validate_redirect_url()`, which enforces:
-  - Strict HTTPS protocol.
-  - Domain allowlist verification (`google.com`, `makemytrip.com`, `ixigo.com`, `booking.com`).
-  - RFC 3986 parameter encoding for query strings, origin/destination IATA codes, and dates.
-
-### 2. Academic Simulation Portals (`[DEMO]`)
-For demonstration and classroom evaluation, two dedicated microservices run on standalone ports:
-- **Flight Demo (`http://localhost:5174`)**: Demonstrates flight schedule selection, seat assignment, passenger verification, and simulated ticket generation.
-- **Hotel Demo (`http://localhost:5175`)**: Demonstrates room tier filtering, amenities selection, and simulated voucher creation.
-- **Honest Labeling**: All outputs from these sandboxes are clearly badged with `[DEMO] Simulated Booking Recorded` to ensure complete academic transparency.
+- **Verified External Search Redirects**: Deep links to trusted providers (`google.com/travel/flights`, `makemytrip.com`, `ixigo.com`, `booking.com`, `google.com/travel/hotels`) validated via `BookingLinkService.validate_redirect_url()` (HTTPS + domain allowlist + RFC 3986 encoding).
+- **Live Pricing Without Fake PNRs**: Fares from API.SH Google Flights and room totals/taxes from Booking.com are presented for transparent cost review (`EXTERNAL_CHECKOUT`); no synthetic PNRs or fabricated reservation numbers are ever created.
+- **Duffel Sandbox Mode**: When `DUFFEL_ACCESS_TOKEN=duffel_test_...` is set, revalidation & sandbox orders are strictly labeled `SANDBOX_CONFIRMED` and require explicit user approval.
 
 ---
 
@@ -190,14 +157,14 @@ CREATE TABLE activities (
 
 | Component | Technologies |
 | :--- | :--- |
-| **Main Frontend** | React 18, Vite, Tailwind CSS, Three.js, React Three Fiber, Lucide React |
-| **Demo Microservices** | React, Vite, Bootstrap 5 (Flight & Hotel simulation portals) |
-| **AI Orchestration** | LangGraph, LangChain, Groq API / Gemini API, Specialized Agent Workers |
-| **Backend API** | Python 3.10+, FastAPI, Uvicorn, Pydantic v2 |
-| **Database** | PostgreSQL 14+, SQLAlchemy ORM |
-| **Geospatial & Mapping** | Leaflet.js, MapTiler Vector API, Esri World Dark Gray Canvas, Spherical Geodesic Math |
-| **Document Generation** | jsPDF (Vector PDF rendering engine) |
-| **Testing** | Python `unittest` suite (11 comprehensive test suites) |
+| **Main Frontend** | React 19, Vite 8, Tailwind CSS, Three.js, React Three Fiber, Lucide React |
+| **AI Orchestration** | LangGraph, LangChain, Groq API, 16-Node StateGraph + Bounded Loop |
+| **Backend API** | Python 3.13+, FastAPI, Uvicorn, Pydantic v2, Decimal Finance Math |
+| **Travel & GIS APIs** | API.SH (Google Flights & Booking.com), Geoapify Places v2 & Routing v1, Open-Meteo, Frankfurter, MapTiler, Tavily |
+| **Database** | PostgreSQL 14+ / SQLite Fallback (`aitrip.db`), SQLAlchemy ORM (14 Tables) |
+| **Geospatial & Mapping** | Leaflet.js, Esri World Dark Gray Canvas, Geoapify Routing Polylines, Geodesic Haversine Fallback |
+| **Exports & Audio** | jsPDF Vector PDF Engine, RFC 5545 `.ics` Calendar Generator, Web Speech API |
+| **Testing** | Python `unittest` suite (`test_full_suite.py` — 20 tests `A`–`T`) + Playwright E2E |
 
 ---
 
@@ -266,27 +233,10 @@ cd final-year-project
 
 ---
 
-### Step 3: Start the Frontend Microservices
+### Step 3: Start the React Frontend
 
-Open three separate terminal windows:
-
-#### Terminal 1 — Main AITrip Application (`localhost:5173`)
 ```bash
 cd AItrip-main
-npm install
-npm run dev
-```
-
-#### Terminal 2 — Flight Simulation Portal (`localhost:5174`)
-```bash
-cd flightdemo
-npm install
-npm run dev
-```
-
-#### Terminal 3 — Hotel Simulation Portal (`localhost:5175`)
-```bash
-cd hoteldemo
 npm install
 npm run dev
 ```
@@ -298,36 +248,20 @@ npm run dev
 | Service | Port | Description |
 | :--- | :--- | :--- |
 | **AITrip Main App** | `http://localhost:5173` | Core travel planner, 3D globe & itinerary dashboard |
-| **Flight Demo Portal** | `http://localhost:5174` | Academic flight reservation simulator |
-| **Hotel Demo Portal** | `http://localhost:5175` | Academic hotel reservation simulator |
 | **FastAPI Backend** | `http://127.0.0.1:8000` | LangGraph agent pipeline, REST APIs & booking link service |
 
 ---
 
 ## 🧪 Automated Verification Suite
 
-The repository includes a comprehensive 11-stage automated verification suite (`backend/tests/test_full_suite.py`) testing all agent capabilities, edge conditions, security boundaries, and database models:
+The repository includes a 20-stage automated verification suite (`AItrip-main/backend/tests/test_full_suite.py`, Tests `A`–`T`) covering orchestration, IATA resolution, API.SH flight/hotel normalization, Geoapify Routing v1, Open-Meteo horizon gating, `Decimal` budget separation, Duffel sandbox flows, DB persistence, and cache/retry resilience:
 
 ```bash
-# From the AItrip-main directory (with virtual environment active):
-python -m unittest backend.tests.test_full_suite -v
+cd AItrip-main
+python -u -m unittest backend.tests.test_full_suite
 ```
 
-### Test Matrix Summary (11/11 Passing)
-
-| Test ID | Name | Verifies |
-|:---:|:---|:---|
-| **Test A** | `test_trip_a_hyderabad_to_goa` | Domestic multimodal plan: 3 travelers, 4 days, budget breakdown, weather, transport corridor, accommodation, and day-by-day itinerary. |
-| **Test B** | `test_trip_b_araku_valley` | Resolution of unlisted GIS locations (Araku Valley) and 3-day itinerary generation. |
-| **Test C** | `test_trip_c_paris_international` | International corridor physics (>5,000 km, wide-body aircraft, flight durations). |
-| **Test D** | `test_geocoding_unlisted_destinations` | Dynamic GIS resolution across varied global destinations (Ooty, Kyoto, Munnar). |
-| **Test E** | `test_weather_failure_resilience` | Pipeline resilience under simulated weather provider failure with graceful seasonal fallback. |
-| **Test F** | `test_replanning_pipeline` | Dynamic replanning under budget cuts, monsoon weather warnings, and flight delays. |
-| **Test G** | `test_flight_booking_redirect_service` | External flight search link generation, parameter encoding, and domain allowlist enforcement. |
-| **Test H** | `test_hotel_booking_redirect_service` | External hotel search link generation, parameter encoding, and domain allowlist enforcement. |
-| **Test I** | `test_missing_api_key_graceful_fallback` | Full pipeline synthesis resilience when external LLM/GDS keys are unconfigured. |
-| **Test J** | `test_honest_demo_mode_status` | Verification that generated transport and stay entries have `UNRESERVED` status and `isAutomatedBooking: False`. |
-| **Test K** | `test_fastapi_and_db_models` | Introspection of registered FastAPI router endpoints and PostgreSQL SQLAlchemy table definitions. |
+See [`docs/TEST_RESULTS.md`](./docs/TEST_RESULTS.md) for the complete `A`–`T` matrix, production frontend build output, and Playwright End-to-End verification report.
 
 ---
 
@@ -356,5 +290,5 @@ python -m unittest backend.tests.test_full_suite -v
 
 ## 📄 License & Academic Note
 
-This project is developed as an academic Final Year Project. Open-sourced under the MIT License.
-Simulated bookings generated within the demo microservices are for instructional and portfolio demonstration purposes only and do not constitute legal contracts of carriage or hospitality reservations.
+This project is developed as an academic Final Year Project under the MIT License.
+AITrip displays real-time flight and hotel availability for planning transparency; commercial ticketing and hotel reservations must be completed directly on external provider checkout portals (or explicitly enabled Duffel sandbox mode).

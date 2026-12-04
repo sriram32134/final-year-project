@@ -492,6 +492,7 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
             <div className="lg:col-span-5 lg:sticky lg:top-36 space-y-4">
               <RouteMap
                 activities={activeActivities}
+                routeGeometry={trip.routeMetrics?.geometry || []}
                 selectedActivity={selectedActivity}
                 onSelectActivity={(act) => setSelectedActivity(act)}
                 className="h-[520px]"
@@ -782,7 +783,7 @@ export function TripDetailsPage({ onTriggerDelaySim }) {
                   </div>
                 ) : (
                   <div className="text-xs text-slate-400 font-mono">
-                    Duffel API: {trip.providerAvailability?.duffel?.mode || 'unconfigured'} • Amadeus API: {trip.providerAvailability?.amadeus?.mode || 'unconfigured'} • Geoapify GIS: active
+                    API.SH: {trip.providerAvailability?.apish?.mode || 'unconfigured'} • Geoapify Places/Routing: {trip.providerAvailability?.geoapify?.configured ? 'active' : 'unconfigured'} • Duffel: {trip.providerAvailability?.duffel?.mode || 'unconfigured'}
                   </div>
                 )}
               </div>

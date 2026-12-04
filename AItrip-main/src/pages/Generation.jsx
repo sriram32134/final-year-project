@@ -44,9 +44,9 @@ export function GenerationPage() {
   const [runNonce, setRunNonce] = useState(0);
 
   const agents = [
-    { id: 'weather', name: 'Weather & Safety Agents', role: 'Fetches Open-Meteo telemetry & consular advisories', icon: Sun },
-    { id: 'transport', name: 'Flight & Alt-Transit Agents', role: 'Queries Duffel/Amadeus or corridor estimates & rail links', icon: Plane },
-    { id: 'hotel', name: 'Hotel, Budget & Optimizer Agents', role: 'Resolves Geoapify stays & runs bounded optimization loop', icon: Hotel },
+    { id: 'weather', name: 'Weather & Safety Agents', role: 'Fetches Open-Meteo 16-day forecast & weather advisories', icon: Sun },
+    { id: 'transport', name: 'Flight & Alt-Transit Agents', role: 'Queries API.SH Google Flights (INR) & external search links', icon: Plane },
+    { id: 'hotel', name: 'Hotel, Routing & Optimizer Agents', role: 'Queries Booking.com rooms/taxes via API.SH, Geoapify Routing & Budget Optimizer', icon: Hotel },
   ];
 
   // Automatic navigation to Flights & Transit tab when generation succeeds

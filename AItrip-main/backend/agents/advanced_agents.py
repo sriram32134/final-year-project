@@ -18,6 +18,7 @@ from typing import Dict, Any, List, Optional
 
 from backend.agents.state import TripPlanningState
 from backend.providers.amadeus import haversine_distance_km
+from backend.providers.geoapify import GeoapifyRoutingProvider
 from backend.providers.groq_llm import GroqLLMProvider
 from backend.providers.open_meteo import OpenMeteoWeatherProvider
 from backend.providers.travel_provider import get_provider_capabilities, DuffelFlightsProvider
@@ -92,41 +93,40 @@ async def alternative_transport_agent_node(state: TripPlanningState) -> Dict[str
     travelers = max(1, int(state.get("travelers", 1)))
 
     alternatives: List[Dict[str, Any]] = []
-    flight_cost = float(transport.get("estimatedCostPerPerson") or 4500.0)
+    flight_total = float(transport.get("totalFlightPriceINR") or 0.0)
+    flight_cost_pp = float(transport.get("estimatedCostPerPerson") or 0.0)
     alternatives.append({
         "mode": "Commercial Flight",
         "title": transport.get("primaryMode") or f"Air Corridor ({orig_name} → {dest_name})",
-        "estimatedDuration": transport.get("duration") or "2h–3h corridor",
-        "estimatedCostPerPersonINR": flight_cost,
-        "totalForGroupINR": round(flight_cost * travelers),
-        "provenance": transport.get("dataQuality", "ESTIMATED_CORRIDOR"),
-        "note": "Fastest long-haul option; check live fares on official portals if API token inactive.",
+        "estimatedDuration": transport.get("duration") or "Unavailable",
+        "estimatedCostPerPersonINR": flight_cost_pp if transport.get("isLiveApi") else None,
+        "totalForGroupINR": flight_total if transport.get("isLiveApi") else None,
+        "provenance": transport.get("dataQuality", "UNAVAILABLE_EXTERNAL_SEARCH"),
+        "note": "Real fare from Google Flights (API.SH)" if transport.get("isLiveApi") else "Search live flight fares on Google Flights / MakeMyTrip.",
     })
 
     if dist_km <= 1400:
-        rail_cost = round(max(650.0, dist_km * 1.9))
         rail_hrs = max(2.5, round(dist_km / 68.0, 1))
         alternatives.append({
-            "mode": "Express Rail (Estimated Range)",
+            "mode": "Express Rail (External Timetable)",
             "title": f"Rail Corridor ({orig_name} → Closest Railhead to {dest_name})",
-            "estimatedDuration": f"~{rail_hrs} hrs",
-            "estimatedCostPerPersonINR": rail_cost,
-            "totalForGroupINR": round(rail_cost * travelers),
-            "provenance": "ESTIMATED_CORRIDOR",
-            "note": "Lower-emission & budget alternative; verify live IRCTC / operator timetables externally.",
+            "estimatedDuration": f"~{rail_hrs} hrs corridor (approx.)",
+            "estimatedCostPerPersonINR": None,
+            "totalForGroupINR": None,
+            "provenance": "SCHEDULE_AND_FARE_UNVERIFIED",
+            "note": "IRCTC live train schedule & fare API not integrated — verify live fares/availability on IRCTC.",
         })
 
     if dist_km <= 750:
-        road_cost = round(max(500.0, dist_km * 2.4))
         road_hrs = max(1.5, round(dist_km / 48.0, 1))
         alternatives.append({
-            "mode": "Intercity Coach / Cab (Estimated Range)",
+            "mode": "Intercity Road / Cab (Duration Estimate)",
             "title": f"Highway Transfer ({orig_name} → {dest_name})",
-            "estimatedDuration": f"~{road_hrs} hrs",
-            "estimatedCostPerPersonINR": road_cost,
-            "totalForGroupINR": round(road_cost * travelers),
-            "provenance": "ESTIMATED_CORRIDOR",
-            "note": "Direct door-to-door scenic transit; schedules not live-queried.",
+            "estimatedDuration": f"~{road_hrs} hrs corridor (approx.)",
+            "estimatedCostPerPersonINR": None,
+            "totalForGroupINR": None,
+            "provenance": "FARE_UNVERIFIED",
+            "note": "Door-to-door highway option; operator fare not queried live.",
         })
 
     events = list(state.get("agent_events", []))
@@ -225,18 +225,41 @@ async def route_optimization_agent_node(state: TripPlanningState) -> Dict[str, A
         chosen = remaining.pop(best_idx)
         chosen_copy = dict(chosen)
         chosen_copy["hopDistanceKm"] = round(best_dist, 2)
-        chosen_copy["estTransitMins"] = max(5, min(60, round(best_dist * 3.2)))
+        chosen_copy["estTransitMins"] = max(5, min(60, round(best_dist * 3.0)))
         total_km += best_dist
         cur_lat = float(chosen_copy.get("latitude", center_lat))
         cur_lng = float(chosen_copy.get("longitude", center_lng))
         ordered.append(chosen_copy)
 
+    # Calculate real road-network routing & geometry via Geoapify Routing API v1
+    hotel_opt = state.get("hotel_options") or {}
+    anchor_lat = float(hotel_opt.get("latitude") or center_lat)
+    anchor_lng = float(hotel_opt.get("longitude") or center_lng)
+    route_coords = [(anchor_lat, anchor_lng)] + [
+        (float(p.get("latitude", center_lat)), float(p.get("longitude", center_lng)))
+        for p in ordered[:8]
+    ]
+    geo_route = await GeoapifyRoutingProvider.calculate_route(route_coords, mode="drive")
+    legs = geo_route.get("legs") or []
+    for i, leg in enumerate(legs):
+        if i < len(ordered):
+            ordered[i]["hopDistanceKm"] = leg.get("distanceKm", ordered[i].get("hopDistanceKm"))
+            ordered[i]["estTransitMins"] = leg.get("durationMinutes", ordered[i].get("estTransitMins"))
+
+    is_live_route = bool(geo_route.get("isLiveRoute"))
+    actual_km = float(geo_route.get("distanceKm") or round(total_km, 2))
+    actual_mins = int(geo_route.get("durationMinutes") or sum(p.get("estTransitMins", 15) for p in ordered))
+    method_label = "Geoapify Routing API v1 (Road Network)" if is_live_route else "Haversine Distance Estimate (Geoapify Routing Fallback)"
+
     events.append({
         "agent": "RouteOptimizationAgent",
         "status": "completed",
-        "message": f"Spatially sequenced {len(ordered)} Geoapify attractions via Haversine nearest-neighbor ({total_km:.1f} km total circuit).",
+        "message": (
+            f"Sequenced {len(ordered)} Geoapify attractions via {method_label}: "
+            f"{actual_km:.1f} km total circuit, ~{actual_mins} mins travel time."
+        ),
         "timestamp": _ts(),
-        "details": {"orderedCount": len(ordered), "totalCircuitKm": round(total_km, 2)},
+        "details": {"orderedCount": len(ordered), "totalCircuitKm": actual_km, "totalDurationMinutes": actual_mins, "isLiveRoute": is_live_route},
     })
 
     return {
@@ -244,8 +267,14 @@ async def route_optimization_agent_node(state: TripPlanningState) -> Dict[str, A
         "local_experiences": ordered,
         "route_metrics": {
             "orderedCount": len(ordered),
-            "totalRouteKm": round(total_km, 2),
-            "method": "Haversine Nearest-Neighbor Spatial Heuristic",
+            "totalRouteKm": actual_km,
+            "totalDurationMinutes": actual_mins,
+            "isLiveRoute": is_live_route,
+            "source": geo_route.get("source"),
+            "geometry": geo_route.get("geometry", []),
+            "legs": legs,
+            "trafficAware": False,
+            "method": method_label,
         },
         "agent_events": events,
     }
@@ -270,38 +299,51 @@ async def optimization_loop_resolver_node(state: TripPlanningState) -> Dict[str,
 
     has_budget_deficit = any(c.get("type") == "budget_deficit" for c in conflicts)
     if has_budget_deficit:
-        # 1. Pick cheapest available hotel offer if multiple exist
-        if hotel_offers:
-            sorted_hotels = sorted(hotel_offers, key=lambda h: float(h.get("nightly_price_inr") or 999999))
+        # 1. Pick cheapest live verified available hotel offer
+        verified_hotels = [
+            h for h in hotel_offers
+            if h.get("is_live_rate") and h.get("room_availability_verified") and float(h.get("total_price_inr") or 0) > 0
+        ]
+        if verified_hotels:
+            sorted_hotels = sorted(verified_hotels, key=lambda h: float(h.get("total_price_inr") or 9999999))
             cheapest_h = sorted_hotels[0]
-            if float(cheapest_h.get("nightly_price_inr", 999999)) < float(hotel.get("nightlyRateINR", 999999)):
+            cur_hotel_total = float(hotel.get("totalPriceINR") or 9999999)
+            if float(cheapest_h["total_price_inr"]) < cur_hotel_total:
                 hotel["name"] = cheapest_h.get("name", hotel.get("name"))
                 hotel["recommendedProperty"] = hotel["name"]
-                hotel["nightlyRateINR"] = float(cheapest_h["nightly_price_inr"])
-                hotel["totalPriceINR"] = float(cheapest_h.get("total_price_inr") or hotel["nightlyRateINR"])
+                hotel["roomType"] = cheapest_h.get("room_type", hotel.get("roomType"))
+                hotel["basePriceINR"] = float(cheapest_h.get("base_price_inr") or 0)
+                hotel["taxesINR"] = float(cheapest_h.get("taxes_inr") or 0)
+                hotel["taxesKnown"] = bool(cheapest_h.get("taxes_known"))
+                hotel["nightlyRateINR"] = float(cheapest_h.get("nightly_price_inr") or 0)
+                hotel["totalPriceINR"] = float(cheapest_h["total_price_inr"])
+                hotel["portalUrl"] = cheapest_h.get("booking_url") or hotel.get("portalUrl")
                 hotel["selectionRationale"] = (
-                    f"Selected during Optimization Pass #{attempts} to reduce nightly accommodation spend to "
-                    f"₹{hotel['nightlyRateINR']:,.0f}/night within total budget."
+                    f"Switched during Optimization Pass #{attempts} to lower verified full-stay total "
+                    f"(₹{hotel['totalPriceINR']:,.0f} incl. available room & taxes) within budget."
                 )
-                actions_taken.append(f"Switched hotel recommendation to lowest-cost verified option: {hotel['name']} (₹{hotel['nightlyRateINR']:,.0f}/night).")
+                actions_taken.append(f"Switched hotel recommendation to lower-cost verified option: {hotel['name']} (₹{hotel['totalPriceINR']:,.0f} total stay).")
 
-        # 2. Pick cheapest flight offer or alternative rail corridor if flight exceeds allocation
-        if flight_offers:
-            sorted_flights = sorted(flight_offers, key=lambda f: float(f.get("price_inr") or 999999))
+        # 2. Pick cheapest live verified flight offer
+        verified_flights = [
+            f for f in flight_offers
+            if f.get("is_live_api") and float(f.get("total_price_inr") or f.get("price_inr") or 0) > 0
+        ]
+        if verified_flights:
+            sorted_flights = sorted(verified_flights, key=lambda f: float(f.get("total_price_inr") or f.get("price_inr") or 9999999))
             cheapest_f = sorted_flights[0]
-            if float(cheapest_f.get("price_inr", 999999)) < float(transport.get("estimatedCostPerPerson", 999999)):
-                transport["estimatedCostPerPerson"] = float(cheapest_f["price_inr"])
+            cand_total = float(cheapest_f.get("total_price_inr") or cheapest_f.get("price_inr") or 0)
+            cur_total = float(transport.get("totalFlightPriceINR") or 9999999)
+            if cand_total < cur_total:
+                pax = max(1, int(state.get("travelers", 1)))
+                transport["totalFlightPriceINR"] = cand_total
+                transport["estimatedCostPerPerson"] = round(cand_total / pax, 2)
                 transport["airline"] = cheapest_f.get("airline", transport.get("airline"))
                 transport["flightNumber"] = cheapest_f.get("flight_number", transport.get("flightNumber"))
-                actions_taken.append(f"Selected lower-fare flight offer: {transport['airline']} (₹{transport['estimatedCostPerPerson']:,.0f}/pax).")
-        elif alt_transports:
-            # Suggest express rail corridor if available & significantly cheaper
-            rail = next((a for a in alt_transports if "Rail" in a.get("mode", "")), None)
-            if rail and float(rail.get("estimatedCostPerPersonINR", 999999)) < float(transport.get("estimatedCostPerPerson", 999999)):
-                transport["estimatedCostPerPerson"] = float(rail["estimatedCostPerPersonINR"])
-                transport["primaryMode"] = rail["title"]
-                transport["duration"] = rail["estimatedDuration"]
-                actions_taken.append(f"Shifted primary transit mode to {rail['mode']} (₹{transport['estimatedCostPerPerson']:,.0f}/pax) to eliminate budget deficit.")
+                transport["duration"] = cheapest_f.get("duration", transport.get("duration"))
+                transport["departureTime"] = cheapest_f.get("departure_time", transport.get("departureTime"))
+                transport["arrivalTime"] = cheapest_f.get("arrival_time", transport.get("arrivalTime"))
+                actions_taken.append(f"Selected lowest-fare live flight offer: {transport['airline']} (₹{cand_total:,.0f} total).")
 
     if not actions_taken:
         actions_taken.append(f"Optimization Pass #{attempts} audited costs; no cheaper verified supplier offers available — flagging transparent budget advisory.")

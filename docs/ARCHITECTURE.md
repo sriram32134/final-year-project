@@ -2,9 +2,9 @@
 
 ## 1. Overview
 AITrip (`AItrip-main/`) is an API-first, autonomous multi-agent travel planning platform built on a decoupled client-server architecture:
-- **Frontend (`AItrip-main/src/`)**: React 19 + Vite 8 + Tailwind CSS v3 + Three.js 3D Globe + Leaflet / MapTiler vector maps + jsPDF vector export (`plan.pdf`) + RFC 5545 `.ics` generator.
-- **Backend (`AItrip-main/backend/`)**: FastAPI + LangGraph (`StateGraph`) + Groq Cloud inference + HTTPX async clients with exponential backoff + SQLAlchemy ORM (PostgreSQL primary, SQLite `aitrip.db` automatic fallback).
-- **Archived Review Prototypes (`flightdemo/`, `hoteldemo/`)**: Preserved solely as historical college review artifacts; disconnected from the live user workflow.
+- **Frontend (`AItrip-main/src/`)**: React 19 + Vite 8 + Tailwind CSS v3 + Three.js 3D Globe + Leaflet (`Esri World Dark Gray` canvas + Geoapify Routing polylines) + Web Speech API voice input + jsPDF vector export (`plan.pdf`) + RFC 5545 `.ics` calendar generator.
+- **Backend (`AItrip-main/backend/`)**: FastAPI + LangGraph (`StateGraph`) + Groq Cloud inference + API.SH live flights/hotels adapter (`_ApishClient` TTL cache & single-flight deduplication) + Geoapify Places v2 & Routing v1 + HTTPX async clients with exponential backoff + `Decimal` financial math + SQLAlchemy ORM (PostgreSQL primary, SQLite `aitrip.db` automatic fallback).
+- **Removed Prototype Simulators**: Legacy `flightdemo/` and `hoteldemo/` demo apps and local simulator agents have been permanently removed; all search and checkout links target verified external provider domains.
 
 ## 2. Database Architecture (14 Tables in `backend/models/db_models.py`)
 1. `users` — Registered traveler profiles

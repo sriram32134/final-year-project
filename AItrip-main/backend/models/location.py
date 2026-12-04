@@ -9,9 +9,13 @@ class NearbyPlace(BaseModel):
     latitude: float
     longitude: float
     distanceKm: Optional[float] = None
-    rating: Optional[float] = 4.8
+    rating: Optional[float] = None
+    address: Optional[str] = None
+    website: Optional[str] = None
+    openingHours: Optional[str] = None
     description: Optional[str] = None
     image: Optional[str] = None
+    sourceMetadata: Optional[Dict[str, Any]] = None
 
 class NormalizedLocation(BaseModel):
     id: str

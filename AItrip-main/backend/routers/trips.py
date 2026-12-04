@@ -9,6 +9,7 @@ import json
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, HTTPException
+from fastapi.responses import Response
 from pydantic import BaseModel
 
 from backend.models.location import (
@@ -511,3 +512,65 @@ async def get_trip_events(trip_id: str):
     if trip_id in _TRIP_STORE:
         return _TRIP_STORE[trip_id].agentEvents
     raise HTTPException(status_code=404, detail="Trip not found")
+
+
+def _load_persisted_trip(trip_id: str) -> TripPlanResponse:
+    if trip_id in _TRIP_STORE:
+        return _TRIP_STORE[trip_id]
+    with SessionLocal() as db:
+        db_trip = db.query(Trip).filter(Trip.id == trip_id).first()
+        if db_trip:
+            return _convert_db_trip_to_response(db_trip, db)
+    raise HTTPException(status_code=404, detail="Trip not found")
+
+
+@router.get("/{trip_id}/budget")
+async def get_trip_budget(trip_id: str):
+    """Returns confirmed, estimated, and unknown budget breakdown for a persisted trip."""
+    plan = _load_persisted_trip(trip_id)
+    return plan.estimatedBudget
+
+
+@router.get("/{trip_id}/export/ics")
+async def export_trip_ics(trip_id: str):
+    """Exports itinerary events as a standard RFC-5545 iCalendar (.ics) file."""
+    plan = _load_persisted_trip(trip_id)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    lines = [
+        "BEGIN:VCALENDAR",
+        "VERSION:2.0",
+        "PRODID:-//AITrip//Agentic AI Travel Planner//EN",
+        "CALSCALE:GREGORIAN",
+        "METHOD:PUBLISH",
+        f"X-WR-CALNAME:{plan.destination.name} Travel Plan",
+    ]
+    for day in plan.itinerary:
+        d_str = (day.date or plan.startDate or datetime.now(timezone.utc).strftime("%Y-%m-%d")).replace("-", "")
+        for act in day.activities:
+            t_parts = (act.time or "09:00").split(":")
+            hh = int(t_parts[0]) if t_parts[0].isdigit() else 9
+            mm = t_parts[1][:2] if len(t_parts) > 1 and t_parts[1][:2].isdigit() else "00"
+            end_hh = min(23, hh + 2)
+            start_dt = f"{d_str}T{hh:02d}{mm}00"
+            end_dt = f"{d_str}T{end_hh:02d}{mm}00"
+            desc = (act.description or "").replace("\n", " ").replace(",", "\\,")
+            loc = (act.location or plan.destination.name).replace(",", "\\,")
+            title = (act.title or "Itinerary Activity").replace(",", "\\,")
+            lines.extend([
+                "BEGIN:VEVENT",
+                f"UID:{act.id}-{trip_id}@aitrip",
+                f"DTSTAMP:{stamp}",
+                f"DTSTART:{start_dt}",
+                f"DTEND:{end_dt}",
+                f"SUMMARY:{title}",
+                f"DESCRIPTION:{desc}",
+                f"LOCATION:{loc}",
+                "STATUS:TENTATIVE",
+                "END:VEVENT",
+            ])
+    lines.append("END:VCALENDAR")
+    return Response(
+        content="\r\n".join(lines),
+        media_type="text/calendar",
+        headers={"Content-Disposition": f'attachment; filename="{trip_id}-itinerary.ics"'},
+    )

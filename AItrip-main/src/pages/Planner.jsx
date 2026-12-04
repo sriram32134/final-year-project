@@ -17,6 +17,8 @@ import {
   AlertTriangle,
   Wand2,
   CheckCircle2,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import { resolveLocation } from '../services/locationResolverService.js';
 import { getDefaultTravelDates, validateTravelDates } from '../utils/dateUtils.js';
@@ -54,6 +56,41 @@ export function PlannerPage() {
     `Plan a memorable journey to ${initialDestQuery} with scenic highlights, cultural landmarks, authentic regional cuisine, and verified boutique stays.`
   );
   const [extractedNotice, setExtractedNotice] = useState('');
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
+  const [voiceError, setVoiceError] = useState('');
+
+  const handleVoiceInput = () => {
+    setVoiceError('');
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setVoiceError('Browser speech recognition unavailable here; type your travel request below.');
+      return;
+    }
+    try {
+      const recognition = new SpeechRec();
+      recognition.lang = 'en-IN';
+      recognition.interimResults = false;
+      recognition.maxAlternatives = 1;
+      setIsListeningVoice(true);
+      recognition.onresult = (event) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript || '';
+        if (transcript) {
+          setUserPrompt(transcript);
+          parseNaturalLanguagePrompt(transcript);
+        }
+        setIsListeningVoice(false);
+      };
+      recognition.onerror = (ev) => {
+        setIsListeningVoice(false);
+        setVoiceError(`Voice input blocked/unavailable (${ev?.error || 'permission denied'}). Use text input.`);
+      };
+      recognition.onend = () => setIsListeningVoice(false);
+      recognition.start();
+    } catch (err) {
+      setIsListeningVoice(false);
+      setVoiceError(`Voice input error: ${err.message}`);
+    }
+  };
 
   const parseNaturalLanguagePrompt = (textToParse = userPrompt) => {
     const text = textToParse || '';
@@ -425,16 +462,34 @@ export function PlannerPage() {
                   <MessageSquare className="w-4 h-4" />
                   <span>DESCRIBE YOUR IDEAL TRIP VISION</span>
                 </label>
-                <button
-                  type="button"
-                  onClick={() => parseNaturalLanguagePrompt(userPrompt)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-500/25 hover:border-cyan-300 text-[11px] font-mono font-bold transition-all cursor-pointer shadow-sm"
-                  title="Extract destination, origin, duration, and traveler count from your prompt"
-                >
-                  <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>Auto-Detect Parameters</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleVoiceInput}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-mono font-bold transition-all cursor-pointer ${
+                      isListeningVoice
+                        ? 'bg-rose-500/20 border-rose-400 text-rose-300 animate-pulse'
+                        : 'bg-white/5 border-white/15 text-slate-300 hover:text-white hover:border-white/30'
+                    }`}
+                    title="Speak your travel request using browser Web Speech API"
+                  >
+                    {isListeningVoice ? <MicOff className="w-3.5 h-3.5 text-rose-400" /> : <Mic className="w-3.5 h-3.5 text-cyan-400" />}
+                    <span>{isListeningVoice ? 'Listening...' : 'Voice Input'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => parseNaturalLanguagePrompt(userPrompt)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 hover:bg-cyan-500/25 hover:border-cyan-300 text-[11px] font-mono font-bold transition-all cursor-pointer shadow-sm"
+                    title="Extract destination, origin, duration, and traveler count from your prompt"
+                  >
+                    <Wand2 className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Auto-Detect Parameters</span>
+                  </button>
+                </div>
               </div>
+              {voiceError && (
+                <div className="text-[11px] font-mono text-amber-300">{voiceError}</div>
+              )}
               <textarea
                 rows={3}
                 value={userPrompt}

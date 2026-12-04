@@ -48,8 +48,8 @@ export function RealBookingModal({
   const hotelOffers = trip?.hotel?.hotelOffers || [];
 
   const totalBudget = Number(trip?.budget?.total || 40000);
-  const flightEst = Number(trip?.transport?.flight?.pricePerPerson || 4500) * Number(trip?.travelers || 2);
-  const hotelEst = Number(trip?.hotel?.nightlyRateINR || 3800) * Math.max(1, Number(trip?.durationDays || 4) - 1);
+  const flightEst = Number(trip?.transport?.flight?.totalFlightPriceINR ?? trip?.transport?.flight?.pricePerPerson ?? 0);
+  const hotelEst = Number(trip?.hotel?.totalPriceINR ?? 0);
   const combinedTotal = flightEst + hotelEst;
   const remainingBudget = totalBudget - combinedTotal;
 
@@ -68,8 +68,8 @@ export function RealBookingModal({
         body: JSON.stringify({
           offer_id: offer.id,
           service_type: type,
-          provider: offer.provider || 'corridor_estimator',
-          expected_price_inr: offer.price_inr || offer.nightly_price_inr || 0,
+          provider: offer.provider || 'external_search',
+          expected_price_inr: Number(offer.total_price_inr ?? offer.price_inr ?? offer.nightly_price_inr ?? 0),
           return_date: trip?.endDate || defaultDates.endDate,
           passengers: Number(trip?.travelers || 1),
         }),
@@ -104,8 +104,12 @@ export function RealBookingModal({
 
     const price =
       selectedOffer?.serviceType === 'flight'
-        ? (revalidationData?.current_price_inr || selectedOffer.price_inr || 4500) * Number(trip?.travelers || 1)
-        : (revalidationData?.current_price_inr || selectedOffer.nightly_price_inr || 3800) * Math.max(1, Number(trip?.durationDays || 4) - 1);
+        ? (
+            selectedOffer?.price_is_total_all_passengers
+              ? Number(revalidationData?.current_price_inr ?? selectedOffer.total_price_inr ?? 0)
+              : Number(revalidationData?.current_price_inr ?? selectedOffer.price_inr ?? 0) * Number(trip?.travelers || 1)
+          )
+        : Number(revalidationData?.current_price_inr ?? selectedOffer?.total_price_inr ?? 0);
 
     const idempotencyKey = `idem-${trip?.id || 'trip'}-${selectedOffer?.id || 'off'}-${attemptNonce}`;
 
@@ -296,8 +300,16 @@ export function RealBookingModal({
                         )}
                       </div>
                       <div className="text-right">
-                        <div className="text-xl font-black text-cyan-400 font-mono">₹{Number(f.price_inr).toLocaleString('en-IN')}</div>
-                        <div className="text-[10px] text-slate-400 font-mono">{f.is_live_api ? 'Live Supplier Quote' : 'Corridor Estimate'}</div>
+                        <div className="text-xl font-black text-cyan-400 font-mono">
+                          {Number(f.total_price_inr ?? f.price_inr ?? 0) > 0
+                            ? `₹${Number(f.total_price_inr ?? f.price_inr).toLocaleString('en-IN')}`
+                            : 'Unavailable'}
+                        </div>
+                        <div className="text-[10px] text-slate-400 font-mono">
+                          {f.is_live_api
+                            ? (f.price_is_total_all_passengers ? 'Live Total (All Pax)' : 'Live Quote')
+                            : 'External Search Required'}
+                        </div>
                       </div>
                     </div>
 
